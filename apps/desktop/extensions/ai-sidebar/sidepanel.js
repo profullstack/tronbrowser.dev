@@ -2,6 +2,7 @@ import { PROVIDERS, chatStream, effectiveConfig, DEFAULT_PROVIDER } from './prov
 import { renderMarkdown } from './markdown.js';
 import { storageGet } from './net.js';
 import { PIT_SOCKS_PORT } from './pit-proxy.js';
+import { scallionView } from './scallion.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -284,6 +285,7 @@ async function toggleTor() {
     torBtn.classList.remove('busy');
     torBtn.disabled = false;
     refreshPitState(); // turning Tor on takes the pit down
+    refreshScallionState(); // and Scallion
   }
 }
 
@@ -348,6 +350,8 @@ async function togglePit() {
       const err = res && res.error;
       if (err === 'tor-on') {
         showNetStatus('warn', 'Turn 🧅 Tor off first — Moshpit names can’t resolve through Tor, and checking them would leak lookups outside it.');
+      } else if (err === 'scallion-on') {
+        showNetStatus('warn', 'Turn 🌱 Scallion off first: it holds the whole proxy, and checking pit names would leak lookups outside it.');
       } else if (err === 'unreachable') {
         showNetStatus('warn', 'Couldn’t reach the TronBrowser helper. Restart through the TronBrowser launcher. On Windows, use the complete ZIP and install Python 3.9+; loading only the extension cannot start the helper. On Linux/macOS, run <code>tron upgrade</code> if needed.');
       } else if (err === 'pit-port-busy') {
@@ -369,6 +373,72 @@ async function togglePit() {
 
 pitBtn.addEventListener('click', togglePit);
 
+// --- Scallion toggle -----------------------------------------------------
+// c0mpute's relay network. Off by default and only switchable when the helper
+// says the Scallion client is actually ready (it is not, today); otherwise a
+// click shows the plain status. Install and details live in Settings.
+const scallionBtn = el('scallion');
+function escHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = String(s ?? '');
+  return d.innerHTML;
+}
+function setScallionButton(view) {
+  scallionBtn.setAttribute('aria-pressed', view.on ? 'true' : 'false');
+  scallionBtn.setAttribute('aria-disabled', view.canToggle ? 'false' : 'true');
+  scallionBtn.textContent = view.on ? '🌱 Scallion ON' : '🌱 Scallion';
+  scallionBtn.title = `Scallion (c0mpute network, experimental): ${view.title}`;
+}
+function showScallionView(view, prefix = '') {
+  const kind = view.on ? 'ok' : view.state === 'ready' ? '' : 'warn';
+  showNetStatus(kind, `${prefix}<strong>Scallion:</strong> ${escHtml(view.title)}. ${escHtml(view.detail)} `
+    + '<a href="#" id="scallion-settings">Scallion settings</a>');
+  el('scallion-settings')?.addEventListener('click', (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); });
+}
+async function scallionState() {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'scallion-status' });
+    return scallionView(res && res.status, !!(res && res.enabled));
+  } catch (_) {
+    return scallionView({ error: 'unreachable' });
+  }
+}
+async function refreshScallionState() {
+  setScallionButton(await scallionState());
+}
+
+const SCALLION_ERRORS = {
+  'tor-on': 'Turn 🧅 Tor off first: Tor and Scallion each take over the whole proxy.',
+  'verify-failed': 'Traffic did not get through the Scallion client, so TronBrowser switched back to normal browsing.',
+  'socks-unreachable': 'The doctor named a Scallion SOCKS client, but nothing answers on it.',
+};
+
+async function toggleScallion() {
+  const view = await scallionState();
+  setScallionButton(view);
+  if (!view.canToggle) { showScallionView(view); return; }
+  const turningOn = !view.on;
+  scallionBtn.classList.add('busy');
+  scallionBtn.disabled = true;
+  if (turningOn) showNetStatus('', 'Checking the Scallion client…');
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'scallion-set', on: turningOn });
+    const after = await scallionState();
+    setScallionButton(after);
+    if (!turningOn) hideNetStatus();
+    else if (res && res.enabled) showScallionView(after);
+    else showScallionView(after, SCALLION_ERRORS[res && res.error] ? `${escHtml(SCALLION_ERRORS[res.error])} ` : '');
+  } catch (e) {
+    showNetStatus('warn', 'Could not toggle Scallion: ' + escHtml((e && e.message) || e));
+  } finally {
+    scallionBtn.classList.remove('busy');
+    scallionBtn.disabled = false;
+    refreshTorState();
+    refreshPitState();
+  }
+}
+scallionBtn.addEventListener('click', toggleScallion);
+
 // The ? next to the Tor button opens the same explainer on demand (info mode —
 // never enables Tor, whatever button closes it).
 el('tor-info').addEventListener('click', () => {
@@ -377,4 +447,4 @@ el('tor-info').addEventListener('click', () => {
   torWarnDlg.showModal();
 });
 
-(async () => { await loadConfig(); await consumePendingQuery(); await refreshTorState(); await refreshPitState(); })();
+(async () => { await loadConfig(); await consumePendingQuery(); await refreshTorState(); await refreshPitState(); await refreshScallionState(); })();

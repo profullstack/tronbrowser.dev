@@ -71,6 +71,55 @@ describe('extension network helper requests', () => {
     expectSimpleRequests();
   });
 
+  it('refuses Scallion while the doctor is not ready and never touches the proxy', async () => {
+    fetchMock.mockImplementation(async (url) => ({
+      ok: true,
+      json: async () => url.endsWith('/scallion/start')
+        ? { started: false, routing: false, ready: false, error: 'not-ready', blockers: ['independent security review is outstanding'] }
+        : {},
+    }));
+    const res = await send({ type: 'scallion-set', on: true });
+    expect(res).toMatchObject({ enabled: false, error: 'not-ready' });
+    expect(res.status.blockers).toEqual(['independent security review is outstanding']);
+    expect(chrome.proxy.settings.set).not.toHaveBeenCalled();
+    expect(helperCalls().map(([url, options]) => [new URL(url).pathname, options.method]))
+      .toEqual([['/scallion/start', 'POST']]);
+    expectSimpleRequests();
+  });
+
+  it('routes through a ready Scallion SOCKS client and reverts when traffic does not flow', async () => {
+    let verify = false;
+    fetchMock.mockImplementation(async (url) => {
+      if (url.startsWith('https://my.ip.pit.world/')) {
+        if (!verify) throw new Error('socks dead');
+        return { ok: true, json: async () => ({ ip: '203.0.113.7' }) };
+      }
+      return {
+        ok: true,
+        json: async () => url.endsWith('/scallion/start')
+          ? { started: true, routing: true, ready: true, socks: '127.0.0.1:9095', host: '127.0.0.1', port: 9095 }
+          : { stopped: true },
+      };
+    });
+    const failed = await send({ type: 'scallion-set', on: true });
+    expect(failed).toMatchObject({ enabled: false, error: 'verify-failed' });
+    const sets = chrome.proxy.settings.set.mock.calls.map(([arg]) => arg.value);
+    expect(sets[0].rules.singleProxy).toEqual({ scheme: 'socks5', host: '127.0.0.1', port: 9095 });
+    expect(sets.at(-1)).toEqual({ mode: 'system' });
+    expect(helperCalls().map(([url]) => new URL(url).pathname)).toEqual(['/scallion/start', '/scallion/stop']);
+
+    verify = true;
+    expect(await send({ type: 'scallion-set', on: true })).toMatchObject({ enabled: true, check: { ok: true, ip: '203.0.113.7' } });
+    expect(chrome.privacy.network.webRTCIPHandlingPolicy.set).toHaveBeenCalledWith({ value: 'disable_non_proxied_udp' });
+  });
+
+  it('keeps Scallion and Tor exclusive', async () => {
+    chrome.storage.local.get.mockResolvedValue({ torEnabled: true });
+    expect(await send({ type: 'scallion-set', on: true })).toMatchObject({ enabled: false, error: 'tor-on' });
+    chrome.storage.local.get.mockResolvedValue({ scallionEnabled: true });
+    expect(await send({ type: 'pit-set', on: true })).toMatchObject({ enabled: false, error: 'scallion-on' });
+  });
+
   it('uses POST for Tor mutations and GET only for status', async () => {
     expect(await send({ type: 'tor-set', on: true })).toMatchObject({ enabled: true });
     expect(await send({ type: 'tor-set', on: false })).toEqual({ enabled: false });

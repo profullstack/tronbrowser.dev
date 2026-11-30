@@ -46,6 +46,15 @@
   .pw-dialog button { border-radius:8px; padding:8px 14px; font:inherit; cursor:pointer;
     background:transparent; color:var(--fg); border:1px solid var(--line); }
   .pw-dialog button.primary { background:var(--cyan); color:#04060c; border:0; font-weight:700; }
+  .scl-box { border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-top:12px; }
+  .scl-title { font-weight:700; }
+  .scl-title.warn { color:#ffcf6b; } .scl-title.on { color:#a6ff1a; }
+  .scl-blockers { margin:8px 0 0; padding-left:18px; color:var(--muted); font-size:12px; }
+  .scl-toggle { display:flex; gap:8px; align-items:center; color:var(--fg); }
+  .scl-toggle input { width:auto; }
+  .scl-toggle:has(input:disabled) { opacity:.55; }
+  .scl-tail { background:#04060c; border:1px solid var(--line); border-radius:8px; padding:8px;
+    font-size:11px; max-height:220px; overflow:auto; white-space:pre-wrap; }
 </style>
 </head>
 <body>
@@ -88,6 +97,33 @@
     changes, and it is off again on the next launch. <code>https://</code> on a pit
     name still needs the certificate that <code>moshcode dns enable</code> installs.
   </p>
+
+  <h2 id="scallion">Scallion (c0mpute network)</h2>
+  <p class="hint">
+    Scallion is the onion-style relay network being built on
+    <a href="https://c0mpute.com" target="_blank" rel="noreferrer">c0mpute</a>. It is
+    <strong>experimental and unreviewed</strong>: no independent security review, no
+    multi-host or leak testing yet. It is <strong>off by default</strong>, and it is
+    not anonymity. TronBrowser only routes through it when the c0mpute CLI's own
+    check (<code>c0mpute scallion doctor</code>) says the Scallion client is ready and
+    a local Scallion SOCKS client is running; otherwise nothing changes. Like
+    🧅 Tor and 🤘 Pit, only one of the three can be on at a time.
+  </p>
+  <div class="scl-box">
+    <div id="sclTitle" class="scl-title">Checking…</div>
+    <div id="sclDetail" class="hint"></div>
+    <ul id="sclBlockers" class="scl-blockers" hidden></ul>
+    <label class="scl-toggle"><input id="sclToggle" type="checkbox" disabled /> Route TronBrowser through Scallion</label>
+    <div class="row">
+      <button id="sclInstall" hidden>Install the c0mpute CLI</button>
+      <button id="sclRefresh" class="ghost">Check again</button>
+    </div>
+    <p id="sclInstallHint" class="hint" hidden>Runs <code id="sclInstallCmd"></code>
+      through TronBrowser's helper: the c0mpute CLI only, no worker service, nothing
+      started in the background.</p>
+    <pre id="sclTail" class="scl-tail" hidden></pre>
+    <p class="hint">Details: <a href="https://github.com/profullstack/tronbrowser.dev/blob/main/docs/scallion.md" target="_blank" rel="noreferrer">docs/scallion.md</a></p>
+  </div>
 
   <h2>Push notifications</h2>
   <p class="hint">
@@ -193,5 +229,6 @@
   <span id="feedMsg" class="saved"></span>
 
   <script type="module" src="options.js"></script>
+  <script type="module" src="scallion-settings.js"></script>
 </body>
 </html>

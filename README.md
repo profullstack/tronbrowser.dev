@@ -38,6 +38,16 @@ tron version
 > clearnet names untouched. For every app on the box run `moshcode dns enable`
 > instead. Details: [`docs/moshpit-pit-toggle.md`](docs/moshpit-pit-toggle.md).
 
+> **🌱 Scallion** (Settings, and a sidebar button) is c0mpute's onion-style relay
+> network. It is **off by default, experimental and unreviewed**, and today it
+> cannot carry TronBrowser's traffic: the setting shows the c0mpute CLI's own
+> readiness check and its blockers, and only routes once that check passes and a
+> local Scallion SOCKS client is running. Details: [`docs/scallion.md`](docs/scallion.md).
+>
+> **`ghcr.io/profullstack/tron-headless`** is a headless Tron engine image with
+> CDP on port 9222, used by c0mpute browser nodes. Details:
+> [`docker/tron-headless/README.md`](docker/tron-headless/README.md).
+
 Also packaged for **macOS · Windows · Debian/Ubuntu (.deb) · Fedora/RHEL (.rpm) ·
 Arch (AUR) · Gentoo · NixOS · Snap · Flatpak · AppImage · FreeBSD** — and arm64
 Linux phones (Librem 5 / PinePhone / Ubuntu Touch). See

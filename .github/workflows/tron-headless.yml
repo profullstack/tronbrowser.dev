@@ -1,0 +1,144 @@
+# Build, smoke-test and publish ghcr.io/profullstack/tron-headless: the
+# TronBrowser engine headless with CDP on :9222, for c0mpute browser nodes.
+# Contract: docker/tron-headless/README.md.
+#
+# Pull requests that touch the image: build + smoke test, push nothing.
+# v* tags (every TronBrowser release) and workflow_dispatch: smoke test, then
+# push :vX.Y.Z and :latest (linux/amd64). Nothing is uploaded as a workflow
+# artifact; the registry is the only output.
+#
+# Visibility: GHCR creates org packages PRIVATE and has no API to change it, so
+# it is one click by an org admin: github.com/orgs/profullstack/packages ->
+# tron-headless -> Package settings -> Change visibility -> Public. The last
+# step warns until an anonymous pull works.
+name: tron-headless image
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'docker/tron-headless/**'
+      - '.github/workflows/tron-headless.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Tag to publish, e.g. 3.21.0 (pushed as v3.21.0 and latest)'
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/profullstack/tron-headless
+
+concurrency:
+  group: tron-headless-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Build
+        run: docker build -t tron-headless:ci docker/tron-headless
+
+      - name: Run with the c0mpute node's flags
+        run: |
+          docker run -d --name th \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --shm-size 1g --memory 2g \
+            -p 127.0.0.1:9222:9222 tron-headless:ci
+          test "$(docker exec th id -u):$(docker exec th id -g)" = "1000:1000"
+
+      - name: CDP smoke test (version, attach, navigate, screencast, screenshot)
+        run: node docker/tron-headless/smoke.mjs http://127.0.0.1:9222
+
+      - name: The container exits when its command exits
+        run: |
+          set -eu
+          docker run -d --name th-exit --cap-drop ALL --security-opt no-new-privileges \
+            --shm-size 1g tron-headless:ci bash -c 'sleep 3; exit 7'
+          code=$(timeout 60 docker wait th-exit)
+          test "$code" = "7"
+
+      - name: Container logs
+        if: always()
+        run: docker logs th 2>&1 | grep -v -E 'dbus|GLib-GIO' | tail -40 || true
+
+  publish:
+    needs: smoke
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - id: v
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if [ "$EVENT" = "workflow_dispatch" ]; then v="${INPUT_VERSION#v}"; else v="${REF_NAME#v}"; fi
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "not a release version: $v" >&2; exit 1; }
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/tron-headless
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.v.outputs.tag }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.url=https://tronbrowser.dev
+            org.opencontainers.image.title=tron-headless
+            org.opencontainers.image.description=TronBrowser engine (ungoogled-chromium) headless, CDP on :9222, for c0mpute browser nodes
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Inspect
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect "${IMAGE}:${TAG}"
+          echo "${IMAGE}:${TAG} @ ${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check anonymous pull (package visibility)
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          token=$(curl -fsS "https://ghcr.io/token?scope=repository:profullstack/tron-headless:pull" | jq -r .token)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://ghcr.io/v2/profullstack/tron-headless/manifests/${TAG}")
+          if [ "$code" = "200" ]; then
+            echo "anonymous pull works" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::ghcr.io/profullstack/tron-headless is not public (HTTP $code): an org admin must set Package settings -> Change visibility -> Public"
+            echo "ghcr.io/profullstack/tron-headless is PRIVATE (HTTP $code): make it public in package settings" >> "$GITHUB_STEP_SUMMARY"
+          fi
