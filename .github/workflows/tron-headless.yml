@@ -45,6 +45,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # The smoke script has no dependencies; without this, setup-node v5
+          # sees package.json's packageManager and looks for pnpm.
+          package-manager-cache: false
 
       - name: Build
         run: docker build -t tron-headless:ci docker/tron-headless
