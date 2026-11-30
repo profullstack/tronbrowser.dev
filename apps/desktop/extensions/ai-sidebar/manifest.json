@@ -76,7 +76,8 @@
         "http://127.0.0.1/*"
       ],
       "js": [
-        "w3bs-links.js"
+        "w3bs-links.js",
+        "phone-links.js"
       ],
       "run_at": "document_start",
       "all_frames": true
