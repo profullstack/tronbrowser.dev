@@ -1,5 +1,6 @@
 import { decideInstallTarget, lookupInstalled } from './install-state.js';
 import { PIT_SOCKS_PORT, pitProxyConfig } from './pit-proxy.js';
+import { SCALLION_CHECK_URL, parseLoopbackSocks, scallionProxyConfig } from './scallion.js';
 import { installPush } from './push-client.js';
 import { PIT_DIRECT_RULES, w3bsFromSearch } from './w3bs.js';
 
@@ -168,9 +169,9 @@ const TOR_CHECK_URL = 'https://check.torproject.org/api/ip';
 // to Tor until the user flips it on.
 const TOR_HELPER = 'http://127.0.0.1:9061';
 
-async function helperJson(path, method) {
+async function helperJson(path, method, timeoutMs = 8000) {
   const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 8000);
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(`${TOR_HELPER}${path}`, { method, signal: ctrl.signal });
     return await res.json().catch(() => ({}));
@@ -287,10 +288,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (msg.on) {
         // Tor and the pit are exclusive: the pit's PAC asks the system resolver
         // about every host, which under Tor would leak lookups outside it.
-        const { pitEnabled } = await chrome.storage.local.get('pitEnabled');
+        const { pitEnabled, scallionEnabled } = await chrome.storage.local.get(['pitEnabled', 'scallionEnabled']);
         if (pitEnabled) {
           await disablePit();
           await stopPitViaHelper();
+        }
+        // Tor and Scallion both own the whole proxy; only one at a time.
+        if (scallionEnabled) {
+          await disableScallion();
+          await stopScallionViaHelper();
         }
         const started = await startTorViaHelper();
         if (started.error === 'unreachable') {
@@ -483,9 +489,9 @@ async function enablePit() {
 }
 
 async function disablePit() {
-  // Only hand the proxy back to the OS when Tor is not holding it.
-  const { torEnabled } = await chrome.storage.local.get('torEnabled');
-  if (!torEnabled) {
+  // Only hand the proxy back to the OS when Tor or Scallion is not holding it.
+  const { torEnabled, scallionEnabled } = await chrome.storage.local.get(['torEnabled', 'scallionEnabled']);
+  if (!torEnabled && !scallionEnabled) {
     try {
       await chrome.proxy.settings.set({ value: { mode: 'system' }, scope: 'regular' });
     } catch (_) { /* fall through to clear */ }
@@ -537,9 +543,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'pit-set') {
     (async () => {
       if (msg.on) {
-        const { torEnabled } = await chrome.storage.local.get('torEnabled');
+        const { torEnabled, scallionEnabled } = await chrome.storage.local.get(['torEnabled', 'scallionEnabled']);
         if (torEnabled) {
           sendResponse({ enabled: false, error: 'tor-on' });
+          return;
+        }
+        if (scallionEnabled) {
+          sendResponse({ enabled: false, error: 'scallion-on' });
           return;
         }
         const started = await startPitViaHelper();
@@ -566,25 +576,170 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 });
 
+// --- Scallion (c0mpute network) -----------------------------------------
+// Off by default and fail closed. The helper decides whether routing is even
+// allowed (doctor ready:true AND a loopback `socks` it can connect to); today it
+// never is, so 'scallion-set' on returns the doctor's blockers. When it is, the
+// proxy goes on exactly like Tor's (SOCKS5 + WebRTC guard), traffic is verified,
+// and any failure reverts to normal browsing. Exclusive with Tor and the pit.
+// Experimental and unreviewed; not anonymity. See docs/scallion.md.
+async function scallionStatusViaHelper() {
+  try {
+    const st = await helperJson('/scallion/status', 'GET', 30000);
+    if (st && st.error === 'not-found') return { error: 'helper-stale' };
+    return st;
+  } catch (_) {
+    return { error: 'unreachable' };
+  }
+}
+
+async function stopScallionViaHelper() {
+  try {
+    await helperJson('/scallion/stop', 'POST', 5000);
+  } catch (_) { /* helper not running: nothing to stop */ }
+}
+
+async function setScallionBadge(on) {
+  try {
+    await chrome.action.setBadgeText({ text: on ? 'SCL' : '' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#c47f00' });
+    await chrome.action.setTitle({ title: on ? 'TronBrowser: Scallion ON (experimental)' : 'TronBrowser' });
+  } catch (_) { /* action API may be unavailable */ }
+}
+
+async function enableScallion(socks) {
+  await chrome.proxy.settings.set({ value: scallionProxyConfig(socks), scope: 'regular' });
+  try {
+    await chrome.privacy.network.webRTCIPHandlingPolicy.set({ value: 'disable_non_proxied_udp' });
+  } catch (_) { /* privacy controlled elsewhere */ }
+  await chrome.storage.local.set({ scallionEnabled: true });
+  try { await chrome.storage.session.set({ scallionSession: true }); } catch (_) { /* no-op */ }
+  await setScallionBadge(true);
+}
+
+async function disableScallion() {
+  // Same order as Tor: force 'system' first so a stopped client never leaves a
+  // dead fixed_servers proxy behind.
+  try {
+    await chrome.proxy.settings.set({ value: { mode: 'system' }, scope: 'regular' });
+  } catch (_) { /* fall through to clear */ }
+  try { await chrome.proxy.settings.clear({ scope: 'regular' }); } catch (_) { /* already clear */ }
+  try { await chrome.privacy.network.webRTCIPHandlingPolicy.clear({}); } catch (_) { /* already clear */ }
+  await chrome.storage.local.set({ scallionEnabled: false });
+  try { await chrome.storage.session.remove('scallionSession'); } catch (_) { /* no-op */ }
+  await setScallionBadge(false);
+}
+
+async function checkScallion() {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 20000);
+    const res = await fetch(SCALLION_CHECK_URL, { cache: 'no-store', signal: ctrl.signal });
+    clearTimeout(t);
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    const data = await res.json();
+    return { ok: true, ip: data.ip || data.ipv4 || data.ipv6 || null };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) };
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === 'scallion-status') {
+    (async () => {
+      const { scallionEnabled } = await chrome.storage.local.get('scallionEnabled');
+      sendResponse({ enabled: !!scallionEnabled, status: await scallionStatusViaHelper() });
+    })();
+    return true;
+  }
+  if (msg?.type === 'scallion-install') {
+    (async () => {
+      let st;
+      try {
+        st = await helperJson('/scallion/install', 'POST', 300000);
+        if (st && st.error === 'not-found') st = { error: 'helper-stale' };
+      } catch (_) {
+        st = { error: 'unreachable' };
+      }
+      sendResponse({ enabled: false, status: st });
+    })();
+    return true;
+  }
+  if (msg?.type === 'scallion-set') {
+    (async () => {
+      if (!msg.on) {
+        await disableScallion();
+        await stopScallionViaHelper();
+        sendResponse({ enabled: false, status: await scallionStatusViaHelper() });
+        return;
+      }
+      const { torEnabled, pitEnabled } = await chrome.storage.local.get(['torEnabled', 'pitEnabled']);
+      if (torEnabled) {
+        sendResponse({ enabled: false, error: 'tor-on' });
+        return;
+      }
+      let started;
+      try {
+        started = await helperJson('/scallion/start', 'POST', 45000);
+      } catch (_) {
+        started = { error: 'unreachable' };
+      }
+      if (started && started.error === 'not-found') started = { error: 'helper-stale' };
+      const socks = started && started.started && started.routing && started.ready
+        ? parseLoopbackSocks(started.socks)
+        : null;
+      if (!socks) {
+        sendResponse({ enabled: false, error: (started && started.error) || 'scallion-failed', status: started });
+        return;
+      }
+      if (pitEnabled) {
+        await disablePit();
+        await stopPitViaHelper();
+      }
+      await enableScallion(socks);
+      const check = await checkScallion();
+      if (!check.ok) {
+        // Never leave a dead proxy: back to normal browsing.
+        await disableScallion();
+        await stopScallionViaHelper();
+        sendResponse({ enabled: false, error: 'verify-failed', check, status: started });
+        return;
+      }
+      sendResponse({ enabled: true, check, status: started });
+    })();
+    return true;
+  }
+});
+
 // Tor and the pit default OFF on every fresh browser start — nobody is routed
 // anywhere unless they flip a toggle. chrome.storage.session is wiped on
 // browser restart, so it tells a fresh launch from a service-worker restart
 // mid-session.
 (async () => {
   try {
-    const { torSession, pitSession } = await chrome.storage.session.get(['torSession', 'pitSession']);
+    const { torSession, pitSession, scallionSession } =
+      await chrome.storage.session.get(['torSession', 'pitSession', 'scallionSession']);
     if (torSession) {
       // Same session, SW just restarted → keep Tor on (re-apply the proxy).
       await enableTor();
     } else if (pitSession) {
       await enablePit();
+    } else if (scallionSession) {
+      // Re-apply only while the helper still has routing cleared; otherwise
+      // fail closed back to normal browsing.
+      const st = await scallionStatusViaHelper();
+      const socks = st && st.routing && st.ready ? parseLoopbackSocks(st.socks) : null;
+      if (socks) await enableScallion(socks);
+      else await disableScallion();
     } else {
       // Fresh browser start. If local still says a toggle was on (carried over
       // from the last run), clear it + any persisted proxy. Otherwise leave the
       // proxy untouched.
-      const { torEnabled, pitEnabled } = await chrome.storage.local.get(['torEnabled', 'pitEnabled']);
+      const { torEnabled, pitEnabled, scallionEnabled } =
+        await chrome.storage.local.get(['torEnabled', 'pitEnabled', 'scallionEnabled']);
       if (torEnabled) await disableTor();
       else if (pitEnabled) { await disablePit(); await stopPitViaHelper(); }
+      else if (scallionEnabled) { await disableScallion(); await stopScallionViaHelper(); }
     }
   } catch (_) { /* best effort */ }
 })();

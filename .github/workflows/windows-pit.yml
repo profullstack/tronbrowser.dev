@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - 'apps/desktop/launcher/**'
-      - 'apps/desktop/test/test_windows_pit.py'
+      - 'apps/desktop/test/test_*.py'
       - 'apps/desktop/test/windows_pit_acceptance.py'
       - 'apps/desktop/test/windows-pit-browser.mjs'
       - 'apps/desktop/test/browser-driver/**'
@@ -17,7 +17,7 @@ on:
   pull_request:
     paths:
       - 'apps/desktop/launcher/**'
-      - 'apps/desktop/test/test_windows_pit.py'
+      - 'apps/desktop/test/test_*.py'
       - 'apps/desktop/test/windows_pit_acceptance.py'
       - 'apps/desktop/test/windows-pit-browser.mjs'
       - 'apps/desktop/test/browser-driver/**'
@@ -45,7 +45,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test helper and Windows launcher (no certificate imports)
-        run: python -B -m unittest discover -s apps/desktop/test -p test_windows_pit.py -v
+        run: python -B -m unittest discover -s apps/desktop/test -p 'test_*.py' -v
 
   windows-browser:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
