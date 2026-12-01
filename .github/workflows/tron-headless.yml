@@ -1,5 +1,7 @@
-# Build, smoke-test and publish ghcr.io/profullstack/tron-headless: the
-# TronBrowser engine headless with CDP on :9222, for c0mpute browser nodes.
+# Build, smoke-test and publish ghcr.io/profullstack/tron-headless: TronBrowser
+# (the release launcher, bundled extensions and profile defaults, staged by
+# build-release.sh from this checkout) under Xvfb with CDP on :9222, for c0mpute
+# browser nodes.
 # Contract: docker/tron-headless/README.md.
 #
 # Pull requests that touch the image: build + smoke test, push nothing.
@@ -20,6 +22,10 @@ on:
     paths:
       - 'docker/tron-headless/**'
       - '.github/workflows/tron-headless.yml'
+      - 'apps/desktop/launcher/**'
+      - 'apps/desktop/extensions/**'
+      - 'apps/desktop/scripts/build-release.sh'
+      - 'scripts/set-version.mjs'
   workflow_dispatch:
     inputs:
       version:
@@ -49,19 +55,51 @@ jobs:
           # sees package.json's packageManager and looks for pnpm.
           package-manager-cache: false
 
-      - name: Build
-        run: docker build -t tron-headless:ci docker/tron-headless
+      - id: v
+        name: Version
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          # Pull requests build as 0.0.0: Chrome only accepts dotted numbers as an
+          # extension version, and set-version.mjs writes this into the manifest.
+          case "$EVENT" in
+            workflow_dispatch) v="${INPUT_VERSION#v}" ;;
+            push) v="${REF_NAME#v}" ;;
+            *) v=0.0.0 ;;
+          esac
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "not a release version: $v" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Build (release tree staged by build-release.sh)
+        run: docker build -f docker/tron-headless/Dockerfile --build-arg TRON_VERSION=${{ steps.v.outputs.version }} -t tron-headless:ci .
 
       - name: Run with the c0mpute node's flags
         run: |
           docker run -d --name th \
             --cap-drop ALL --security-opt no-new-privileges \
-            --shm-size 1g --memory 2g \
+            --shm-size 1g --memory 2g --cpus 1 --pids-limit 1024 \
             -p 127.0.0.1:9222:9222 tron-headless:ci
           test "$(docker exec th id -u):$(docker exec th id -g)" = "1000:1000"
 
-      - name: CDP smoke test (version, attach, navigate, screencast, screenshot)
-        run: node docker/tron-headless/smoke.mjs http://127.0.0.1:9222
+      - name: CDP smoke test (TronBrowser new tab + extensions, first tab, example.com, screenshot, input)
+        run: node docker/tron-headless/smoke.mjs http://127.0.0.1:9222 --version ${{ steps.v.outputs.version }}
+
+      - name: First tab answers Page.enable, 10 fresh starts in a row
+        run: |
+          set -eu
+          for i in $(seq 1 10); do
+            docker rm -f th-n >/dev/null 2>&1 || true
+            docker run -d --name th-n --cap-drop ALL --security-opt no-new-privileges \
+              --shm-size 1g --memory 2g --cpus 1 --pids-limit 1024 \
+              -p 127.0.0.1:9233:9222 tron-headless:ci >/dev/null
+            echo "start $i:"
+            node docker/tron-headless/smoke.mjs http://127.0.0.1:9233 --quick \
+              || { docker logs th-n 2>&1 | tail -40; exit 1; }
+          done
+          docker rm -f th-n >/dev/null
 
       - name: The container exits when its command exits
         run: |
@@ -108,7 +146,10 @@ jobs:
         id: build
         uses: docker/build-push-action@v6
         with:
-          context: docker/tron-headless
+          context: .
+          file: docker/tron-headless/Dockerfile
+          build-args: |
+            TRON_VERSION=${{ steps.v.outputs.version }}
           platforms: linux/amd64
           push: true
           tags: |
@@ -118,7 +159,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.url=https://tronbrowser.dev
             org.opencontainers.image.title=tron-headless
-            org.opencontainers.image.description=TronBrowser engine (ungoogled-chromium) headless, CDP on :9222, for c0mpute browser nodes
+            org.opencontainers.image.description=TronBrowser (launcher, extensions, profile defaults) under Xvfb, CDP on :9222, for c0mpute browser nodes
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.version=${{ steps.v.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
