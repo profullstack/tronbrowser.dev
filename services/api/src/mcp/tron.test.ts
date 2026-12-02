@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FetchArgs } from '@tronbrowser/sdk';
-import { tronRelay, MAX_CHARS_CAP, MAX_TIMEOUT_S } from './tron.js';
+import { tronRelay, waitForPaint, MAX_CHARS_CAP, MAX_TIMEOUT_S } from './tron.js';
 import { memoryFlagStore } from './flags.js';
 
 const publicDns = async () => ['93.184.216.34'];
@@ -113,6 +113,24 @@ describe('tronbrowser.dev/mcp/tron', () => {
     const out = await r.call('fetch_page', { url: 'https://rebind.example/' });
     expect(out.isError).toBe(true);
     expect(out.content[0]!.text).toMatch(/private address/);
+  });
+
+  it('waitForPaint polls until a single-page app has rendered, then settles', async () => {
+    const answers = [false, false, true];
+    const slept: number[] = [];
+    const page = { eval: async <T,>() => (answers.shift() ?? true) as T };
+    const painted = await waitForPaint(page, { sleep: async (ms) => void slept.push(ms) });
+    expect(painted).toBe(true);
+    expect(slept).toEqual([250, 250, 750]);
+  });
+
+  it('waitForPaint gives up after maxMs and still lets the screenshot happen', async () => {
+    const slept: number[] = [];
+    const page = { eval: async <T,>() => { throw new Error('context gone'); return false as T; } };
+    const painted = await waitForPaint(page, { maxMs: 1000, sleep: async (ms) => void slept.push(ms) });
+    expect(painted).toBe(false);
+    expect(slept.at(-1)).toBe(750);
+    expect(slept.length).toBe(6);
   });
 
   it('screenshot_page returns PNG image content', async () => {

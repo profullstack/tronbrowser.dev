@@ -66,6 +66,34 @@ export interface TronRelay {
   close(): Promise<void>;
 }
 
+/** True once the page shows something: a single-page app has rendered past its empty shell. */
+export const PAINTED_EXPR = `(() => {
+  const b = document.body;
+  if (!b || document.readyState === 'loading') return false;
+  if ((b.innerText || '').trim().length > 20) return true;
+  return Boolean(document.querySelector('img[src], canvas, svg, video, picture, iframe'));
+})()`;
+
+/**
+ * Wait for a page to paint before the screenshot. The load event fires long
+ * before a single-page app has rendered (devdocs.io, tldraw.com and draw.io gave
+ * 4.6 KB blank PNGs), so poll until the page shows text or media, then let it
+ * settle a moment. Never throws: on a timeout the screenshot is taken anyway.
+ */
+export async function waitForPaint(
+  page: { eval<T = unknown>(code: string): Promise<T> },
+  { maxMs = 8000, everyMs = 250, settleMs = 750, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) } = {},
+): Promise<boolean> {
+  let painted = false;
+  for (let waited = 0; waited <= maxMs; waited += everyMs) {
+    painted = await page.eval<boolean>(PAINTED_EXPR).then(Boolean, () => false);
+    if (painted) break;
+    await sleep(everyMs);
+  }
+  await sleep(settleMs);
+  return painted;
+}
+
 /** Real engines: Obscura on stdio, one Chromium shared across calls, one fresh tab per call. */
 export function realEngines(log: (line: string) => void = () => {}) {
   const obscuraBin = process.env.OBSCURA_BIN ?? resolveObscuraBin();
@@ -91,6 +119,7 @@ export function realEngines(log: (line: string) => void = () => {}) {
     const tab = await chromium.page();
     try {
       await tab.page.goto(url, { timeoutMs: PAGE_LOAD_TIMEOUT_MS });
+      await waitForPaint(tab.page);
       return await tab.page.screenshot();
     } finally {
       await tab.close().catch(() => {});
