@@ -22,10 +22,12 @@ CoinPay Wallet (--strict there makes a failed fetch visible as exit 1).
 """
 
 import argparse
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -74,16 +76,41 @@ def parse_list(raw, what):
     return out
 
 
+def check_url(url):
+    """The URLs come from the operator's env and the store's answer, so they
+    are not constant: refuse anything but http(s) to a public address, so a
+    bad store record cannot point the node at its own loopback, LAN or cloud
+    metadata endpoint. Checked again on every redirect."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("https", "http"):
+        raise ValueError("refusing %s URL" % (parts.scheme or "relative"))
+    host = parts.hostname
+    if not host:
+        raise ValueError("URL has no host")
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    for info in socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP):
+        ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not ip.is_global:
+            raise ValueError("refusing %s: %s is not a public address" % (host, ip))
+    return url
+
+
+class _CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_CheckedRedirects)
+
+
 def http_get(url, timeout, limit, accept=None):
     """GET url; at most `limit` bytes and `timeout` seconds in total."""
-    scheme = urllib.parse.urlsplit(url).scheme
-    if scheme not in ("https", "http"):
-        raise ValueError("refusing %s URL" % (scheme or "relative"))
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    req = urllib.request.Request(check_url(url), headers={"User-Agent": UA})
     if accept:
         req.add_header("Accept", accept)
     deadline = time.monotonic() + timeout
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _OPENER.open(req, timeout=timeout) as resp:
         length = resp.headers.get("Content-Length")
         if length and length.isdigit() and int(length) > limit:
             raise ValueError("%s bytes is over the %d byte cap" % (length, limit))

@@ -114,7 +114,9 @@ Before the launcher starts, the entrypoint applies two per-container switches
   `GET $TRONBROWSER_STORE/api/store/extensions/<slug>`, download
   `.version.bundleUrl` (zip) or else `.installUrl` (crx, header stripped),
   20 s and 30 MB per download, 90 s for all of them, and unpack the folder
-  holding `manifest.json` to `extensions/<slug>/`, owned by 1000.
+  holding `manifest.json` to `extensions/<slug>/`, owned by 1000. Every
+  request and redirect must go to a public address over http(s), so a store
+  record cannot reach the node's loopback, LAN or metadata endpoint.
 
 Any failure is one `tron-headless: extensions: ...` line in the container log
 and the browser starts anyway. Store fetches happen at every container start
