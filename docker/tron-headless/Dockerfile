@@ -92,6 +92,7 @@ COPY --from=engine /opt/ungoogled-chromium /opt/ungoogled-chromium
 COPY --from=release --chown=1000:1000 /out/tronbrowser /opt/tronbrowser
 COPY --chmod=0755 docker/tron-headless/entrypoint.sh /usr/local/bin/tron-headless
 COPY --chmod=0644 docker/tron-headless/settle.py /usr/local/share/tron-headless-settle.py
+COPY --chmod=0644 docker/tron-headless/extensions.py /usr/local/share/tron-headless-extensions.py
 RUN set -eu; \
   ln -s /opt/ungoogled-chromium/chrome /usr/local/bin/ungoogled-chromium; \
   ln -s /opt/tronbrowser/tronbrowser /usr/local/bin/tronbrowser; \
@@ -100,6 +101,18 @@ RUN set -eu; \
   mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix; \
   groupadd --gid 1000 tron; \
   useradd --uid 1000 --gid 1000 --create-home --home-dir /home/tron --shell /bin/bash tron
+
+# CoinPay Wallet, bundled next to MarkSyncr: whatever the TronBrowser store
+# (tronbrowser.dev/api/store/extensions/coinpay-wallet, .version.bundleUrl)
+# serves at build time, unpacked to extensions/coinpay-wallet (the dir name is
+# the store slug, which TRON_EXTENSIONS_OFF and the launcher's updater use) and
+# owned by 1000 like the rest of the tree. Non-fatal, like MarkSyncr: a store
+# outage ships an image without it rather than no image.
+ARG TRONBROWSER_STORE=https://tronbrowser.dev
+RUN python3 -I /usr/local/share/tron-headless-extensions.py --strict \
+      --dir /opt/tronbrowser/extensions --store "${TRONBROWSER_STORE}" --add coinpay-wallet \
+  || echo "tron-headless: CoinPay Wallet not bundled (store fetch failed, non-fatal)" >&2; \
+  ls /opt/tronbrowser/extensions
 
 USER 1000:1000
 ENV HOME=/home/tron \

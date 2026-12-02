@@ -12,6 +12,11 @@
 #   TRON_DISPLAY     xvfb (default) or headless; see README "Why Xvfb"
 #   TRON_USER_AGENT  unset: Chrome's UA plus " TronBrowser/<version>";
 #                    empty: the engine's own UA; anything else: used as is
+#   TRON_EXTENSIONS      comma-separated TronBrowser store slugs to add for this
+#                        container (fetched from $TRONBROWSER_STORE, default
+#                        https://tronbrowser.dev); failures are logged and skipped
+#   TRON_EXTENSIONS_OFF  comma-separated bundled extensions to switch off
+#                        (marksyncr, coinpay-wallet)
 set -euo pipefail
 
 : "${HOME:=/home/tron}"
@@ -87,6 +92,17 @@ if [ "$MODE" = xvfb ]; then
 elif [ "$MODE" != headless ]; then
   echo "tron-headless: TRON_DISPLAY must be xvfb or headless (got '$MODE')" >&2
   exit 2
+fi
+
+# Per-container extension switches, before the launcher builds its
+# --load-extension list from /opt/tronbrowser/extensions. Never fatal: the
+# helper logs one line per failure and the browser starts regardless.
+if [ -n "${TRON_EXTENSIONS:-}" ] || [ -n "${TRON_EXTENSIONS_OFF:-}" ]; then
+  python3 -I /usr/local/share/tron-headless-extensions.py \
+    --dir /opt/tronbrowser/extensions \
+    --store "${TRONBROWSER_STORE:-https://tronbrowser.dev}" \
+    --add "${TRON_EXTENSIONS:-}" --off "${TRON_EXTENSIONS_OFF:-}" \
+    || echo "tron-headless: extension switches failed (continuing)" >&2
 fi
 
 # The launcher seeds the profile (pit.world search, New Tab on startup) and
