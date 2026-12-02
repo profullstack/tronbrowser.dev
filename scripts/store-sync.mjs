@@ -88,6 +88,24 @@ async function latestRelease(entry) {
   const tagRe = new RegExp(entry.tag);
   const assetRe = new RegExp(entry.asset);
   const releases = await github(`/repos/${entry.repo}/releases?per_page=100`);
+  // The release list is not enough on its own: it only covers the newest 100
+  // releases (a repo that also ships app releases pushes extension ones off it),
+  // and a fresh release can be missing from it for a long time while
+  // /releases/tags/<tag> already serves it. /tags is no better (name-sorted, so
+  // "extension-v*" sits behind every "v*"). So also find matching tag refs by the
+  // tag pattern's literal prefix and fetch the newest few releases by tag.
+  const seen = new Set(releases.map((r) => r.tag_name));
+  const prefix = (entry.tag.match(/^\^([A-Za-z0-9._\/-]*)/) || [])[1] || '';
+  const refs = await github(`/repos/${entry.repo}/git/matching-refs/tags/${prefix}`).catch(() => []);
+  const tagNames = refs
+    .map((r) => r.ref.replace(/^refs\/tags\//, ''))
+    .filter((n) => tagRe.test(n) && !seen.has(n))
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+    .slice(0, 5);
+  for (const name of tagNames) {
+    const r = await github(`/repos/${entry.repo}/releases/tags/${encodeURIComponent(name)}`).catch(() => null);
+    if (r) releases.push(r);
+  }
   const hits = releases
     .filter((r) => !r.draft && !r.prerelease && tagRe.test(r.tag_name))
     .map((r) => ({ release: r, asset: (r.assets || []).find((a) => assetRe.test(a.name)) }))
