@@ -41,6 +41,15 @@
       "tag": "^v\\d",
       "asset": "^defpromo-chrome\\.zip$",
       "homepageUrl": "https://defpromo.com"
+    },
+    {
+      "slug": "c0mpute",
+      "name": "c0mpute",
+      "repo": "profullstack/c0mpute",
+      "tag": "^extension-v\\d",
+      "asset": "^c0mpute-extension\\.zip$",
+      "homepageUrl": "https://c0mpute.com",
+      "summary": "Your c0mpute account in the toolbar: chat with models on the c0mpute network and see your browser sessions (user mode), or run your node fleet (operator mode). Sign in with c0mpute (OAuth 2.1) or a CLI code."
     }
   ]
 }
