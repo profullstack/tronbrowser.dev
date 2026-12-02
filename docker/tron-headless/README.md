@@ -10,7 +10,8 @@ stages into `tronbrowser-linux-x64.tar.gz`, so a session gets:
 
 - the bundled extensions loaded with `--load-extension`: the **TronBrowser**
   extension (AI sidebar, New Tab page, CoinPay login, Tor/Pit/Scallion toggles,
-  w3bs:// and tel:/sms: links) and **MarkSyncr** when the build could fetch it;
+  w3bs:// and tel:/sms: links), **MarkSyncr** and **CoinPay Wallet** when the
+  build could fetch them (`extensions/marksyncr`, `extensions/coinpay-wallet`);
 - the launcher's profile defaults: pit.world as the default search engine,
   New Tab on startup, its feature flags and privacy switches;
 - TronBrowser's pinned engine, ungoogled-chromium portable Linux
@@ -85,6 +86,40 @@ the browser is driven over CDP instead) and the Moshpit root CA that
 | `TRON_PROXY` | unset | `--proxy-server` value, e.g. `socks5://10.0.0.2:1080` |
 | `TRON_USER_AGENT` | unset | unset: Chrome UA + ` TronBrowser/X.Y.Z`; empty: the engine's own UA; otherwise used as is |
 | `TRON_DISPLAY` | `xvfb` | `headless` runs the launcher's `TRON_AUTOMATION_HEADLESS` (`--headless=new`) instead; see below |
+| `TRON_EXTENSIONS` | unset | comma-separated TronBrowser store slugs to add for this container, e.g. `threatcrush,b1dz-sync`; see Extensions |
+| `TRON_EXTENSIONS_OFF` | unset | comma-separated bundled extensions to switch off: `marksyncr`, `coinpay-wallet` (alias `coinpay`); `ai-sidebar` (TronBrowser itself) always stays on |
+| `TRONBROWSER_STORE` | `https://tronbrowser.dev` | the store `TRON_EXTENSIONS` fetches from |
+
+### Extensions
+
+Bundled in the image under `/opt/tronbrowser/extensions/`, each loaded with
+`--load-extension`:
+
+| Dir | Extension | Source |
+| --- | --- | --- |
+| `ai-sidebar` | TronBrowser (New Tab, AI sidebar, toggles) | this repo |
+| `marksyncr` | MarkSyncr | its GitHub release, else the Chrome Web Store (`build-release.sh`) |
+| `coinpay-wallet` | CoinPay Portal Wallet | the store's `coinpay-wallet` `.version.bundleUrl`, at image build (Dockerfile) |
+
+The MarkSyncr and CoinPay Wallet fetches are non-fatal: a build that cannot
+reach them ships without them. A dir name is the extension's store slug.
+
+Before the launcher starts, the entrypoint applies two per-container switches
+(`/usr/local/share/tron-headless-extensions.py`):
+
+- `TRON_EXTENSIONS_OFF` removes those dirs first.
+- `TRON_EXTENSIONS` adds store extensions. Each slug must match
+  `^[a-z0-9][a-z0-9-]{0,63}$`; at most 12 are taken; slugs already bundled or
+  also listed in `TRON_EXTENSIONS_OFF` are skipped. For each,
+  `GET $TRONBROWSER_STORE/api/store/extensions/<slug>`, download
+  `.version.bundleUrl` (zip) or else `.installUrl` (crx, header stripped),
+  20 s and 30 MB per download, 90 s for all of them, and unpack the folder
+  holding `manifest.json` to `extensions/<slug>/`, owned by 1000.
+
+Any failure is one `tron-headless: extensions: ...` line in the container log
+and the browser starts anyway. Store fetches happen at every container start
+(add a few seconds per extension) and only then: `TRONBROWSER_NO_EXT_UPDATE=1`
+stays set, so the launcher's background updater does not run.
 
 ### Why Xvfb, and what the screencast shows
 

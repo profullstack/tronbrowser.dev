@@ -101,6 +101,34 @@ jobs:
           done
           docker rm -f th-n >/dev/null
 
+      - name: Extension switches (bundled CoinPay Wallet, TRON_EXTENSIONS, TRON_EXTENSIONS_OFF)
+        run: |
+          set -eu
+          bundled=$(docker exec th ls /opt/tronbrowser/extensions | tr '\n' ' ')
+          echo "bundled: $bundled"
+          case " $bundled " in
+            *" coinpay-wallet "*) ;;
+            *) echo "::warning::coinpay-wallet is not bundled (store fetch failed at build)" ;;
+          esac
+          docker rm -f th-x >/dev/null 2>&1 || true
+          docker run -d --name th-x --cap-drop ALL --security-opt no-new-privileges \
+            --shm-size 1g --memory 2g --cpus 1 --pids-limit 1024 \
+            -e TRON_EXTENSIONS_OFF=marksyncr,coinpay-wallet,ai-sidebar \
+            -e 'TRON_EXTENSIONS=threatcrush,not/valid,no-such-extension-zz' \
+            -p 127.0.0.1:9244:9222 tron-headless:ci >/dev/null
+          node docker/tron-headless/smoke.mjs http://127.0.0.1:9244 --quick \
+            || { docker logs th-x 2>&1 | tail -40; exit 1; }
+          docker logs th-x 2>&1 | grep 'extensions:' || true
+          now=$(docker exec th-x ls /opt/tronbrowser/extensions | tr '\n' ' ')
+          echo "with switches: $now"
+          case " $now " in *" marksyncr "*|*" coinpay-wallet "*) echo "switch-off failed" >&2; exit 1 ;; esac
+          case " $now " in *" ai-sidebar "*) ;; *) echo "ai-sidebar was removed" >&2; exit 1 ;; esac
+          case " $now " in
+            *" threatcrush "*) test "$(docker exec th-x stat -c %u /opt/tronbrowser/extensions/threatcrush)" = 1000 ;;
+            *) echo "::warning::TRON_EXTENSIONS=threatcrush was not added (store unreachable?)" ;;
+          esac
+          docker rm -f th-x >/dev/null
+
       - name: The container exits when its command exits
         run: |
           set -eu
