@@ -88,6 +88,16 @@ async function latestRelease(entry) {
   const tagRe = new RegExp(entry.tag);
   const assetRe = new RegExp(entry.asset);
   const releases = await github(`/repos/${entry.repo}/releases?per_page=100`);
+  // The release list is not enough on its own: it only covers the newest 100
+  // releases (a repo that also ships app releases pushes extension ones off it),
+  // and a fresh release can be missing from it for a long time while
+  // /releases/tags/<tag> already serves it. So also look up matching tags directly.
+  const seen = new Set(releases.map((r) => r.tag_name));
+  const tags = await github(`/repos/${entry.repo}/tags?per_page=100`).catch(() => []);
+  for (const t of tags.filter((t) => tagRe.test(t.name) && !seen.has(t.name)).slice(0, 5)) {
+    const r = await github(`/repos/${entry.repo}/releases/tags/${encodeURIComponent(t.name)}`).catch(() => null);
+    if (r) releases.push(r);
+  }
   const hits = releases
     .filter((r) => !r.draft && !r.prerelease && tagRe.test(r.tag_name))
     .map((r) => ({ release: r, asset: (r.assets || []).find((a) => assetRe.test(a.name)) }))
