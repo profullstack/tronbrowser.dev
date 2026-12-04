@@ -95,7 +95,7 @@ async function latestRelease(entry) {
   // "extension-v*" sits behind every "v*"). So also find matching tag refs by the
   // tag pattern's literal prefix and fetch the newest few releases by tag.
   const seen = new Set(releases.map((r) => r.tag_name));
-  const prefix = (entry.tag.match(/^\^([A-Za-z0-9._\/-]*)/) || [])[1] || '';
+  const prefix = (entry.tag.match(/^\^([A-Za-z0-9._/-]*)/) || [])[1] || '';
   const refs = await github(`/repos/${entry.repo}/git/matching-refs/tags/${prefix}`).catch(() => []);
   const tagNames = refs
     .map((r) => r.ref.replace(/^refs\/tags\//, ''))
