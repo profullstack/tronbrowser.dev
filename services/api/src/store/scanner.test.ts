@@ -82,3 +82,47 @@ describe('scanArtifact — .zip as well as .crx', () => {
     expect(() => scanArtifact(strToU8('not an archive'))).toThrow(/not a \.crx or \.zip/);
   });
 });
+
+describe('security report (what the listing shows)', () => {
+  it('scores 100 and "clean" with no findings', async () => {
+    const { scanReport } = await import('./scanner.js');
+    expect(scanReport([])).toMatchObject({ score: 100, severity: 'clean', green: true, counts: { critical: 0, high: 0, medium: 0, low: 0 } });
+    expect(scanReport(null).score).toBe(100);
+  });
+
+  it('a passing extension with advisory findings no longer reads "high 100/100"', async () => {
+    const { scanReport } = await import('./scanner.js');
+    // feature.agent on 2026-12-04: <all_urls> (high) + scripting (medium).
+    const r = scanReport([
+      { rule: 'perm-scripting', severity: 'medium', detail: 'Requests the "scripting" permission' },
+      { rule: 'broad-host-access', severity: 'high', detail: 'Requests access to all sites (<all_urls>)' },
+    ]);
+    expect(r.score).toBe(80);
+    expect(r.severity).toBe('high');
+    expect(r.green).toBe(true);
+    expect(r.findings[0].rule).toBe('broad-host-access'); // worst first
+  });
+
+  it('a critical finding blocks and never scores above 39', async () => {
+    const { scanReport, BLOCKED_SCORE_CAP } = await import('./scanner.js');
+    const one = scanReport([{ rule: 'pipe-to-shell', severity: 'critical', detail: 'x', file: 'a.js' }]);
+    expect(one).toMatchObject({ green: false, severity: 'critical' });
+    expect(one.score).toBeLessThanOrEqual(BLOCKED_SCORE_CAP);
+    const many = scanReport(Array.from({ length: 9 }, () => ({ rule: 'eval', severity: 'high', detail: 'eval' })));
+    expect(many.score).toBe(0);
+  });
+
+  it('ignores junk rows from older scans', async () => {
+    const { scanReport } = await import('./scanner.js');
+    const r = scanReport([null, 'x', { rule: 5 }, { rule: 'eval', severity: 'nope' }, { rule: 'eval', severity: 'high' }]);
+    expect(r.findings).toEqual([{ rule: 'eval', severity: 'high', detail: 'eval' }]);
+  });
+
+  it('explains permissions in plain words, riskiest first', async () => {
+    const { explainPermissions } = await import('./scanner.js');
+    const notes = explainPermissions(['storage', 'https://example.com/*', '<all_urls>', 'madeUp']);
+    expect(notes.map((n) => n.permission)).toEqual(['<all_urls>', 'https://example.com/*', 'storage', 'madeUp']);
+    expect(notes[0]).toMatchObject({ risk: 'high', note: 'Can read and change every website you visit.' });
+    expect(notes[1].risk).toBe('medium');
+  });
+});
