@@ -50,6 +50,14 @@
       "asset": "^c0mpute-extension\\.zip$",
       "homepageUrl": "https://c0mpute.com",
       "summary": "Your c0mpute account in the toolbar: chat with models on the c0mpute network and see your browser sessions (user mode), or run your node fleet (operator mode). Sign in with c0mpute (OAuth 2.1) or a CLI code."
+    },
+    {
+      "slug": "featureagent",
+      "name": "feature.agent",
+      "repo": "profullstack/feature.agent",
+      "tag": "^v\\d",
+      "asset": "^feature-agent-extension\\.zip$",
+      "homepageUrl": "https://feature.agent.pit.world/"
     }
   ]
 }

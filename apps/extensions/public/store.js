@@ -250,13 +250,97 @@ async function api(path, opts = {}) {
 function scanBadge(scan) {
   if (!scan) return '<span class="badge pending">scan queued</span>';
   if (scan.status === 'done') {
+    // One story: the safety score (higher is safer), then what pulled it down.
     const sev = scan.severity || 'clean';
-    const score = scan.score != null ? ` ${scan.score}/100` : '';
-    return `<span class="badge ${esc(sev)}" title="Security scan">🛡 ${esc(sev)}${esc(score)}</span>`;
+    const score = scan.score != null ? `${scan.score}/100` : '';
+    const n = scan.counts ? scan.counts[sev] : 0;
+    const why = sev === 'clean' ? 'no findings' : n ? `${n} ${sev}` : sev;
+    return `<span class="badge ${esc(sev)}" title="Safety score, higher is safer. Worst finding: ${esc(sev)}">🛡 ${esc(score)} · ${esc(why)}</span>`;
   }
   if (scan.status === 'skipped') return '<span class="badge skipped">unscanned</span>';
   if (scan.status === 'error') return '<span class="badge high">scan error</span>';
   return `<span class="badge ${esc(scan.status)}">scan ${esc(scan.status)}</span>`;
+}
+
+/* ---------- security report (listing page) ----------
+   A score ring, a bar per severity, what each permission means and every
+   finding. All inline SVG and classes: the page's CSP allows no inline script. */
+const SEV_ORDER = ['critical', 'high', 'medium', 'low'];
+const SEV_LABEL = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', clean: 'Clean' };
+
+function scoreRing(score, sev) {
+  const r = 52;
+  const c = 2 * Math.PI * r;
+  const filled = (Math.max(0, Math.min(100, score)) / 100) * c;
+  return `<svg class="ring ${esc(sev)}" viewBox="0 0 128 128" role="img" aria-label="Safety score ${score} out of 100">
+    <circle class="ring-track" cx="64" cy="64" r="${r}" fill="none" stroke-width="12"></circle>
+    <circle class="ring-fill" cx="64" cy="64" r="${r}" fill="none" stroke-width="12" stroke-linecap="round"
+      stroke-dasharray="${filled.toFixed(1)} ${(c - filled).toFixed(1)}" transform="rotate(-90 64 64)"></circle>
+    <text class="ring-num" x="64" y="62" text-anchor="middle" dominant-baseline="middle">${score}</text>
+    <text class="ring-of" x="64" y="88" text-anchor="middle">out of 100</text>
+  </svg>`;
+}
+
+function severityBars(counts) {
+  const max = Math.max(1, ...SEV_ORDER.map((s) => counts[s] || 0));
+  return `<div class="sevbars">${SEV_ORDER.map((s) => {
+    const n = counts[s] || 0;
+    const pct = n ? Math.max(6, Math.round((n / max) * 100)) : 0;
+    return `<div class="sevbar ${s}${n ? '' : ' zero'}">
+      <span class="sevbar-label">${SEV_LABEL[s]}</span>
+      <span class="sevbar-track"><span class="sevbar-fill" style="width:${pct}%"></span></span>
+      <span class="sevbar-n">${n}</span>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function reportVerdict(scan) {
+  const c = scan.counts || {};
+  if (c.critical) return { cls: 'critical', head: 'Blocked', text: `${c.critical} critical finding${c.critical > 1 ? 's' : ''}: this bundle does something no extension should, and cannot be published.` };
+  if (c.high) return { cls: 'high', head: 'Passed, with powerful access', text: `Nothing blocking was found. ${c.high} high finding${c.high > 1 ? 's' : ''} below: access or code that is legitimate for some extensions and worth a look before you install.` };
+  if (c.medium || c.low) return { cls: 'medium', head: 'Passed', text: 'Nothing blocking was found. The findings below are ordinary things extensions do, listed so you know.' };
+  return { cls: 'clean', head: 'Passed, nothing found', text: 'No risky code patterns and no broad permissions were found in this bundle.' };
+}
+
+function securityReport(ext) {
+  const scan = ext.scan;
+  if (!scan) return '<section class="report"><h3>Security report</h3><p class="muted">The scan is queued. Reload in a minute.</p></section>';
+  if (scan.status !== 'done') {
+    const why = scan.status === 'skipped' ? 'This release has not been scanned.' : scan.status === 'error' ? 'The scan could not read this bundle.' : `Scan ${esc(scan.status)}.`;
+    return `<section class="report"><h3>Security report</h3><p class="muted">${why}</p></section>`;
+  }
+  const v = reportVerdict(scan);
+  const findings = scan.findings || [];
+  const notes = ext.version?.permissionNotes || [];
+  const when = scan.scannedAt ? ` · scanned ${esc(String(scan.scannedAt).slice(0, 10))}` : '';
+  const findingRows = findings.length
+    ? `<ul class="findings">${findings.map((f) => `<li class="finding ${esc(f.severity)}">
+        <span class="sevtag ${esc(f.severity)}">${SEV_LABEL[f.severity] || esc(f.severity)}</span>
+        <span class="finding-text">${esc(f.detail)}${f.file ? ` <code>${esc(f.file)}</code>` : ''}</span>
+      </li>`).join('')}</ul>`
+    : '<p class="muted">No findings.</p>';
+  const permRows = notes.length
+    ? `<ul class="findings">${notes.map((p) => `<li class="finding ${esc(p.risk)}">
+        <span class="sevtag ${esc(p.risk)}">${SEV_LABEL[p.risk] || esc(p.risk)}</span>
+        <span class="finding-text"><code>${esc(p.permission)}</code> ${esc(p.note)}</span>
+      </li>`).join('')}</ul>`
+    : '<p class="muted">This extension asks for no permissions.</p>';
+  return `<section class="report" id="security">
+    <h3>Security report</h3>
+    <div class="report-top">
+      <div class="report-ring">${scoreRing(scan.score ?? 0, scan.severity || 'clean')}<div class="ring-cap">safety score</div></div>
+      <div class="report-main">
+        <p class="verdict ${v.cls}"><strong>${esc(v.head)}</strong></p>
+        <p class="report-text">${esc(v.text)}</p>
+        ${severityBars(scan.counts || {})}
+      </div>
+    </div>
+    <h4>Findings (${findings.length})</h4>
+    ${findingRows}
+    <h4>What it can access (${notes.length})</h4>
+    ${permRows}
+    <p class="hint">How the score works: it starts at 100 and each finding takes points off (critical 60, high 15, medium 5, low 1). A critical finding blocks publishing. The scan reads the bundle's code and its requested permissions; it is an automated check, not a manual audit${when}.</p>
+  </section>`;
 }
 
 function card(ext) {
@@ -391,7 +475,7 @@ async function renderDetail(slug, root) {
         ${ext.flags > 0 ? `<span class="badge flag">⚑ ${ext.flags} flag(s)</span>` : ''}
       </div>
       <div class="row" style="margin:18px 0">
-        <a class="btn" id="installBtn" href="${esc(dl)}">⬇ Install / Download</a>
+        <a class="btn" id="installBtn" href="${esc(dl)}">${ext.crxId ? '⬇ Install' : '⬇ Download .zip (sideload)'}</a>
         <a class="btn secondary" href="/store/install-guide.html">How to install</a>
         <button class="btn ghost" id="flagBtn">⚑ Report</button>
         ${ext.isOwner && ext.status !== 'live' ? '<button class="btn" id="payBtn">Pay $1 to list</button>' : ''}
@@ -404,6 +488,7 @@ async function renderDetail(slug, root) {
       ${ext.crxId ? `<p class="hint">Extension ID: <code>${esc(ext.crxId)}</code></p>` : ''}
       ${ext.isOwner ? editForm(ext) : ''}
       ${ext.homepageUrl ? `<p class="hint">Homepage: <a href="${esc(ext.homepageUrl)}" rel="noopener noreferrer">${esc(ext.homepageUrl)}</a></p>` : ''}
+      ${securityReport(ext)}
       <h3>Permissions</h3>
       <div class="perms">${perms}</div>
       <h3>Description</h3>

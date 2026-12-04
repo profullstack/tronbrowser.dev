@@ -24,7 +24,7 @@ import {
 import { createListingCheckout, listingSessionPaid, readListingWebhook } from './payments.js';
 import { mirrorListing } from './mirror.js';
 import { fetchArtifact, artifactToZip, extractListingFromCrx, stampUpdateUrl } from './crx.js';
-import { scanArtifact, type ExtensionScanResult } from './scanner.js';
+import { explainPermissions, scanArtifact, scanReport, type ExtensionScanResult } from './scanner.js';
 import {
   generateSigningKey, packCrx, isPublisherSeal, verifyDataKey, sealPrivateKey, openPrivateKey,
   isSealedKey, legacyDecryptPrivateKey, legacyMigrationEnabled, type PublisherSeal,
@@ -57,7 +57,31 @@ function xmlEscape(s: string): string {
 // Make a public listing view (no owner internals), with scan + flag summary.
 // `viewer` is optional: when the signed-in user owns the listing we say so, so
 // the detail page can offer an edit form instead of making them reach for curl.
-async function listingView(ext: any, viewer?: User | null) {
+/**
+ * The scan as the store shows it. For a finished scan the score, severity and
+ * counts are worked out from the stored findings (not the stored score, which
+ * was a flat 100 or 40 before 2026-12-04), so every listing reads the same
+ * way without a rescan. `detail` adds the findings themselves.
+ */
+function scanView(scan: { status: string; score: number | null; severity: string | null; findings_json: string | null; scanned_at: string | null }, detail: boolean) {
+  if (scan.status !== 'done') return { status: scan.status, score: scan.score, severity: scan.severity };
+  let raw: unknown = [];
+  try {
+    raw = scan.findings_json ? JSON.parse(scan.findings_json) : [];
+  } catch { /* an unreadable row scores as no findings rather than breaking the listing */ }
+  const r = scanReport(raw);
+  return {
+    status: scan.status,
+    score: r.score,
+    severity: r.severity,
+    green: r.green,
+    counts: r.counts,
+    scannedAt: scan.scanned_at,
+    ...(detail ? { findings: r.findings.slice(0, 60) } : {}),
+  };
+}
+
+async function listingView(ext: any, viewer?: User | null, detail = false) {
   const [ver, scan, flags, key] = await Promise.all([
     latestVersion(ext.id),
     latestScan(ext.id),
@@ -78,12 +102,13 @@ async function listingView(ext: any, viewer?: User | null) {
       version: ver.version,
       manifestVersion: ver.manifest_version,
       permissions: ver.permissions_json ? JSON.parse(ver.permissions_json) : [],
+      ...(detail ? { permissionNotes: explainPermissions(ver.permissions_json ? JSON.parse(ver.permissions_json) : []) } : {}),
       bundleUrl: ver.bundle_url,
       crxUrl: ver.crx_url,
       sizeBytes: ver.size_bytes,
       source: ver.source,
     } : null,
-    scan: scan ? { status: scan.status, score: scan.score, severity: scan.severity } : null,
+    scan: scan ? scanView(scan, detail) : null,
     flags,
     isOwner: !!viewer && viewer.id === ext.owner_user_id,
     // Present once the listing has a signing key: the Chromium extension id, and
@@ -104,8 +129,9 @@ async function persistScan(extensionId: string, versionId: string, result: Exten
   const scanId = await createScan(extensionId, versionId);
   await updateScan(scanId, {
     status: 'done',
-    score: result.green ? 100 : 40,
-    severity: result.status === 'malicious' ? 'critical' : result.status === 'suspicious' ? 'high' : 'clean',
+    // Kept in step with what scanView derives, for anything that reads the row.
+    score: scanReport(result.findings).score,
+    severity: scanReport(result.findings).severity,
     findingsJson: JSON.stringify(result.findings),
   });
 }
@@ -127,7 +153,7 @@ store.get('/extensions', async (c) => {
 store.get('/extensions/:slug', async (c) => {
   const ext = await extensionBySlug(c.req.param('slug'));
   if (!ext || ext.status === 'removed') return c.json({ error: 'not found' }, 404);
-  return c.json(await listingView(ext, await currentUser(c).catch(() => null)));
+  return c.json(await listingView(ext, await currentUser(c).catch(() => null), true));
 });
 
 /* ---------- publisher: edit listing copy ----------

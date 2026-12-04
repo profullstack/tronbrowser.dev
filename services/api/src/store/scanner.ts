@@ -126,3 +126,104 @@ export function scanArtifact(buf: Uint8Array, permissions: string[] = []): Exten
 export function scanCrx(buf: Uint8Array, permissions: string[] = []): ExtensionScanResult {
   return scanArtifact(buf, permissions);
 }
+
+/* ---------- the public security report ----------
+   Until 2026-12-04 the badge showed `score: green ? 100 : 40` next to the
+   worst advisory severity, so an extension that passed the gate with one
+   advisory finding read "high 100/100": a perfect score and an alarm at once.
+   The report below is one story: a safety score that every finding lowers, the
+   worst severity, the counts and the findings themselves. */
+
+/** What one finding costs the safety score. */
+const SCORE_COST: Record<Severity, number> = { critical: 60, high: 15, medium: 5, low: 1 };
+/** A blocked (critical) bundle never scores above this, however little else it does. */
+export const BLOCKED_SCORE_CAP = 39;
+const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low'];
+
+/** 0..100, higher is safer: 100 minus a cost per finding; any critical caps it at 39. */
+export function safetyScore(counts: Record<Severity, number>): number {
+  let score = 100;
+  for (const sev of SEVERITIES) score -= (counts[sev] || 0) * SCORE_COST[sev];
+  if ((counts.critical || 0) > 0) score = Math.min(score, BLOCKED_SCORE_CAP);
+  return Math.max(0, Math.min(100, score));
+}
+
+export interface ScanReport {
+  /** 0..100, higher is safer. */
+  score: number;
+  /** The worst finding's severity, or "clean" when there is none. */
+  severity: Severity | 'clean';
+  /** No critical finding: the publish gate passed. */
+  green: boolean;
+  counts: Record<Severity, number>;
+  /** Worst first. */
+  findings: ScanFinding[];
+}
+
+/** The report for a stored list of findings (tolerates junk rows from older scans). */
+export function scanReport(raw: unknown): ScanReport {
+  const findings: ScanFinding[] = [];
+  for (const f of Array.isArray(raw) ? raw : []) {
+    if (!f || typeof f !== 'object') continue;
+    const x = f as Record<string, unknown>;
+    if (typeof x.rule !== 'string' || !SEVERITIES.includes(x.severity as Severity)) continue;
+    findings.push({
+      rule: x.rule,
+      severity: x.severity as Severity,
+      detail: typeof x.detail === 'string' ? x.detail : x.rule,
+      ...(typeof x.file === 'string' ? { file: x.file } : {}),
+    });
+  }
+  findings.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  const counts: Record<Severity, number> = { low: 0, medium: 0, high: 0, critical: 0 };
+  for (const f of findings) counts[f.severity]++;
+  const severity = SEVERITIES.find((sev) => counts[sev] > 0) ?? 'clean';
+  return { score: safetyScore(counts), severity, green: counts.critical === 0, counts, findings };
+}
+
+/** What a requested permission lets an extension do, in plain words, and how much it matters. */
+const PERMISSION_NOTES: Record<string, { risk: Severity; note: string }> = {
+  '<all_urls>': { risk: 'high', note: 'Can read and change every website you visit.' },
+  debugger: { risk: 'high', note: 'Can attach the browser debugger to any tab and read or change everything in it.' },
+  nativeMessaging: { risk: 'high', note: 'Can talk to a program installed on your computer, outside the browser.' },
+  proxy: { risk: 'high', note: 'Can route your browsing through a proxy it chooses.' },
+  management: { risk: 'high', note: 'Can see, disable or remove your other extensions.' },
+  userScripts: { risk: 'high', note: 'Can run scripts written after install (by you or by the extension) inside pages.' },
+  cookies: { risk: 'medium', note: 'Can read and set cookies, including login sessions, on sites it has access to.' },
+  history: { risk: 'medium', note: 'Can read your browsing history.' },
+  webRequest: { risk: 'medium', note: 'Can watch the network requests pages make.' },
+  declarativeNetRequest: { risk: 'medium', note: 'Can block or redirect network requests with rules.' },
+  tabs: { risk: 'medium', note: 'Can see the address and title of your open tabs.' },
+  scripting: { risk: 'medium', note: 'Can inject its code into pages it has access to.' },
+  downloads: { risk: 'medium', note: 'Can start and manage downloads.' },
+  clipboardRead: { risk: 'medium', note: 'Can read what you copied.' },
+  activeTab: { risk: 'low', note: 'Can act on the tab you are looking at, only after you click the extension.' },
+  storage: { risk: 'low', note: 'Keeps its own settings in the browser.' },
+  alarms: { risk: 'low', note: 'Can wake itself up on a timer.' },
+  notifications: { risk: 'low', note: 'Can show desktop notifications.' },
+  contextMenus: { risk: 'low', note: 'Adds items to the right-click menu.' },
+  sidePanel: { risk: 'low', note: 'Shows a panel beside the page.' },
+  offscreen: { risk: 'low', note: 'Runs a hidden page of its own for background work.' },
+  identity: { risk: 'medium', note: 'Can start a sign-in flow and get an account token.' },
+  bookmarks: { risk: 'medium', note: 'Can read and change your bookmarks.' },
+  clipboardWrite: { risk: 'low', note: 'Can put text on your clipboard.' },
+  unlimitedStorage: { risk: 'low', note: 'Can store more than the usual 10 MB of its own data.' },
+};
+
+export interface PermissionNote {
+  permission: string;
+  risk: Severity;
+  note: string;
+}
+
+/** One line per requested permission, riskiest first. A host pattern is described as site access. */
+export function explainPermissions(permissions: string[]): PermissionNote[] {
+  const out = permissions.map((p): PermissionNote => {
+    const known = PERMISSION_NOTES[p];
+    if (known) return { permission: p, ...known };
+    if (p === '*://*/*' || p === 'http://*/*' || p === 'https://*/*') return { permission: p, risk: 'high', note: 'Can read and change every website you visit.' };
+    if (p.includes('://')) return { permission: p, risk: 'medium', note: 'Can read and change pages on this site only.' };
+    return { permission: p, risk: 'low', note: 'A browser feature with no special access to your pages.' };
+  });
+  return out.sort((a, b) => SEVERITIES.indexOf(a.risk) - SEVERITIES.indexOf(b.risk));
+}

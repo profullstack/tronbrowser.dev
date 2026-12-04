@@ -188,3 +188,41 @@ pre { background: #070b12; border: 1px solid var(--border); border-radius: 10px;
 .modal-text { margin: 0 0 14px; font-size: 14px; color: var(--muted); line-height: 1.5; }
 .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
 .btn.danger { background: var(--danger); color: #fff; }
+
+/* ---------- security report ---------- */
+.report { border: 1px solid var(--border, rgba(255,255,255,.12)); border-radius: 14px; padding: 18px 20px; margin: 22px 0; }
+.report h3 { margin-top: 0; }
+.report h4 { margin: 20px 0 8px; font-size: .95rem; text-transform: uppercase; letter-spacing: .06em; }
+.report-top { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+.report-ring { flex: 0 0 auto; text-align: center; }
+.report-main { flex: 1 1 260px; min-width: 0; }
+.ring { width: 148px; height: 148px; display: block; }
+.ring-track { stroke: rgba(128,128,128,.22); }
+.ring-fill { stroke: var(--ok); }
+.ring.medium .ring-fill { stroke: var(--warn); }
+.ring.high .ring-fill, .ring.critical .ring-fill { stroke: var(--danger); }
+.ring-num { font-size: 40px; font-weight: 800; fill: currentColor; }
+.ring-of { font-size: 11px; fill: currentColor; opacity: .6; }
+.ring-cap { font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; opacity: .7; margin-top: 4px; }
+.verdict { font-size: 1.35rem; margin: 0 0 4px; }
+.verdict.clean { color: var(--ok); }
+.verdict.medium { color: var(--warn); }
+.verdict.high, .verdict.critical { color: var(--danger); }
+.report-text { margin: 0 0 14px; }
+.sevbars { display: grid; gap: 7px; }
+.sevbar { display: grid; grid-template-columns: 5.2em 1fr 2em; gap: 10px; align-items: center; font-size: .88rem; }
+.sevbar-track { height: 14px; border-radius: 7px; background: rgba(128,128,128,.18); overflow: hidden; display: block; }
+.sevbar-fill { display: block; height: 100%; border-radius: 7px; background: var(--ok); }
+.sevbar.medium .sevbar-fill { background: var(--warn); }
+.sevbar.high .sevbar-fill, .sevbar.critical .sevbar-fill { background: var(--danger); }
+.sevbar-n { font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
+.sevbar.zero { opacity: .5; }
+.findings { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.finding { display: flex; gap: 10px; align-items: baseline; padding: 8px 10px; border-radius: 8px; background: rgba(128,128,128,.09); border-left: 4px solid var(--ok); }
+.finding.medium { border-left-color: var(--warn); }
+.finding.high, .finding.critical { border-left-color: var(--danger); }
+.finding-text { min-width: 0; overflow-wrap: anywhere; }
+.sevtag { flex: 0 0 4.6em; font-size: .72rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--ok); }
+.sevtag.medium { color: var(--warn); }
+.sevtag.high, .sevtag.critical { color: var(--danger); }
+@media (max-width: 520px) { .report-top { justify-content: center; } .finding { flex-direction: column; gap: 2px; } }

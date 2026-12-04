@@ -175,6 +175,24 @@ async function sync(entry) {
   if (current && !draft && compareVersions(version, current) <= 0) {
     console.log(`= ${entry.slug}: store has ${current}, latest release ${hit.release.tag_name} is ${version}`);
     if (listing && !listing.iconUrl && iconUrl && !DRY) await store(`/extensions/${listing.id}`, { method: 'PATCH', body: JSON.stringify({ iconUrl }) });
+    // A listing published by hand (or while the passphrase was missing) is
+    // current but has no signing key, so Install hands over a .zip to sideload
+    // (feature.agent, 2026-12-04). Give it its key now; the server signs the
+    // current version with it.
+    if (listing && !listing.crxId) {
+      if (DRY) {
+        console.log(`~ ${entry.slug}: would create its signing key (current, but unsigned)`);
+      } else {
+        const key = await signingKey();
+        if (!key) {
+          console.log(`  ! ${entry.slug} is unsigned and TRON_SIGNING_PASSPHRASE is not set`);
+        } else {
+          const signed = await store(`/extensions/${listing.id}/signing-key`, { method: 'POST', body: JSON.stringify({ dek: key }) });
+          if (signed.ok) console.log(`  signed ${entry.slug}: new id ${signed.body.crxId}${signed.body.signed ? '' : ' (pack failed, will retry next run)'}`);
+          else console.log(`  ! signing key for ${entry.slug}: ${signed.status} ${JSON.stringify(signed.body)}`);
+        }
+      }
+    }
     return 'current';
   }
   if (DRY) {
