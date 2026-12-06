@@ -3,6 +3,11 @@ import { PIT_SOCKS_PORT, pitProxyConfig } from './pit-proxy.js';
 import { SCALLION_CHECK_URL, parseLoopbackSocks, scallionProxyConfig } from './scallion.js';
 import { installPush } from './push-client.js';
 import { PIT_DIRECT_RULES, w3bsFromSearch } from './w3bs.js';
+import { installStoreUpdates } from './store-updates.js';
+
+// Extensions installed from the store: the engine cannot update them, so tell the
+// person when a newer version is waiting (store-updates.js).
+installStoreUpdates();
 
 // Web Push through TronBrowser's configured push service (the engine has none).
 installPush();
