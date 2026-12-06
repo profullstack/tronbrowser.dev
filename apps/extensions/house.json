@@ -28,7 +28,8 @@
     },
     {
       "slug": "b1dz-sync",
-      "name": "b1dz Sync",
+      "name": "b1dz overlord",
+      "summary": "Your b1dz.com trading in a side panel: earnings and losses, positions, trades, workers, balances, alerts and advis0r scores. Every trade confirmed first.",
       "repo": "profullstack/b1dz.com",
       "tag": "^extension-v\\d",
       "asset": "^b1dz-sync-chrome\\.zip$",

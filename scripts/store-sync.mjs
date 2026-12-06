@@ -215,6 +215,16 @@ async function sync(entry) {
     if (!patched.ok) throw new Error(`listing copy failed: ${patched.status} ${JSON.stringify(patched.body)}`);
     listing = { id: created.body.id, slug: created.body.slug, crxId: null };
     console.log(`+ ${entry.slug}: created listing ${listing.id}`);
+  } else if (entry.name && listing.name && entry.name !== listing.name) {
+    // Renamed in house.json (b1dz Sync became b1dz overlord): the new version
+    // brings its new copy too. Listings that keep their name keep any copy
+    // edited in the store by hand.
+    const description = entry.description
+      || [isMsg(manifest.description) ? '' : manifest.description, `Source: https://github.com/${entry.repo}`].filter(Boolean).join('\n\n');
+    const copy = { name: entry.name, summary, description, ...(!listing.iconUrl && iconUrl ? { iconUrl } : {}) };
+    const patched = await store(`/extensions/${listing.id}`, { method: 'PATCH', body: JSON.stringify(copy) });
+    if (patched.ok) console.log(`  renamed: ${listing.name} -> ${entry.name}`);
+    else console.log(`  ! listing copy: ${patched.status} ${JSON.stringify(patched.body).slice(0, 200)}`);
   } else if (!listing.iconUrl && iconUrl) {
     await store(`/extensions/${listing.id}`, { method: 'PATCH', body: JSON.stringify({ iconUrl }) });
   }
