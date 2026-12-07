@@ -64,7 +64,7 @@ export const fromStore = (ext) => !!ext && ext.type === 'extension' && ext.insta
  * Never throws: an unreachable store means nothing to report this time.
  */
 export async function findUpdates({ management = globalThis.chrome?.management, fetchImpl = globalThis.fetch } = {}) {
-  let all = [];
+  let all;
   try {
     all = await management.getAll();
   } catch {
@@ -107,6 +107,12 @@ export async function checkStoreUpdates(api = globalThis.chrome, fetchImpl = glo
 
 /** Wire it into the service worker: at browser start, every six hours, and on a notification click. */
 export function installStoreUpdates(api = globalThis.chrome) {
+  // Without one of these APIs (a missing permission, or a test double) there is
+  // nothing to check with: skip quietly rather than throw, which would take the
+  // rest of the service worker (proxy, Tor, Pit) down with it.
+  if (!api?.runtime?.onStartup || !api.runtime.onInstalled || !api.runtime.onMessage || !api.alarms?.onAlarm || !api.notifications?.onClicked || !api.management) {
+    return false;
+  }
   const check = () => checkStoreUpdates(api).catch((err) => console.warn('store updates:', err));
   api.runtime.onStartup.addListener(check);
   api.runtime.onInstalled.addListener(() => {
@@ -130,4 +136,5 @@ export function installStoreUpdates(api = globalThis.chrome) {
     checkStoreUpdates(api).then((updates) => sendResponse({ ok: true, updates }), () => sendResponse({ ok: false, updates: [] }));
     return true;
   });
+  return true;
 }
