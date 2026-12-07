@@ -167,13 +167,34 @@ MAC_CASKROOM=0   # set when the app came out of the Homebrew cask (its own proof
 # search at a fixture directory. It grants nothing TRONBROWSER_BROWSER does not
 # already grant — that runs any binary you name — and is unset in normal use.
 MAC_ROOT="${TRONBROWSER_MAC_SEARCH_ROOT:-}"
+# A bundle macOS calls "damaged" (a signed app whose files no longer match its
+# signature, e.g. a half-finished copy or a Homebrew upgrade cut short) cannot
+# start: Gatekeeper only offers "Move to Trash". Skip it and keep looking, so a
+# good engine elsewhere still runs. An app that is not signed at all is left to
+# the checks below; only a BROKEN signature is skipped. codesign -v without
+# --deep takes a few hundredths of a second on Chromium.app.
+MAC_DAMAGED=""
+mac_app_damaged() {
+  command -v codesign >/dev/null 2>&1 || return 1
+  _cs="$(codesign -v "$1" 2>&1)" && return 1
+  case "$_cs" in *"not signed at all"*) return 1 ;; esac
+  # The reason is on codesign's first line ("<path>: a sealed resource is
+  # missing or invalid"); later lines are per-architecture detail.
+  _why="$(printf '%s\n' "$_cs" | head -n1)"; _why="${_why##*: }"
+  MAC_DAMAGED="${MAC_DAMAGED}  $1: $_why
+"
+  [ -n "${TRONBROWSER_VERBOSE:-}" ] && echo "tronbrowser: skipping damaged $1 ($_why)" >&2
+  return 0
+}
 if [ -z "$BROWSER" ]; then
   for app in \
     "$MAC_ROOT/Applications/Ungoogled Chromium.app/Contents/MacOS/Chromium" \
     "$MAC_ROOT/Applications/Chromium.app/Contents/MacOS/Chromium" \
     "$HOME/Applications/Ungoogled Chromium.app/Contents/MacOS/Chromium" \
     "$HOME/Applications/Chromium.app/Contents/MacOS/Chromium"; do
-    if [ -x "$app" ]; then BROWSER="$app"; MAC_APP="${app%/Contents/MacOS/*}"; break; fi
+    [ -x "$app" ] || continue
+    mac_app_damaged "${app%/Contents/MacOS/*}" && continue
+    BROWSER="$app"; MAC_APP="${app%/Contents/MacOS/*}"; break
   done
 
   # The Homebrew cask MOVES Chromium.app to brew's `appdir` and leaves a symlink
@@ -195,6 +216,7 @@ if [ -z "$BROWSER" ]; then
       "$MAC_ROOT/opt/homebrew/Caskroom" "$MAC_ROOT/usr/local/Caskroom"; do
       for cask in "$room"/ungoogled-chromium/*/Chromium.app; do
         [ -x "$cask/Contents/MacOS/Chromium" ] || continue
+        mac_app_damaged "$cask" && continue
         v="$(ver_of "$(basename "$(dirname "$cask")")")"
         if [ -z "$MAC_APP" ] || ver_gt "$v" "${BEST_VERSION:-}"; then
           BROWSER="$cask/Contents/MacOS/Chromium"; MAC_APP="$cask"
@@ -205,6 +227,16 @@ if [ -z "$BROWSER" ]; then
   fi
 fi
 
+if [ -z "$BROWSER" ] && [ -n "$MAC_DAMAGED" ]; then
+  cat >&2 <<MSG
+TronBrowser found Ungoogled Chromium, but macOS says it is damaged (its files
+no longer match its signature), so it cannot start:
+$MAC_DAMAGED
+Reinstall it (auto):  curl -fsSL https://tronbrowser.dev/install.sh | sh
+Then run 'tron' again.
+MSG
+  exit 1
+fi
 if [ -z "$BROWSER" ]; then
   cat >&2 <<MSG
 TronBrowser runs Ungoogled Chromium ONLY — never regular Chrome/Chromium.

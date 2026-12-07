@@ -616,6 +616,19 @@ function runMac(home: string): { opened: string[]; stderr: string; status: numbe
   mkdirSync(bin, { recursive: true });
   const openArgv = join(home, 'open-argv.txt');
   writeFileSync(join(bin, 'brew'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  // codesign: a bundle listed in $HOME/damaged.txt has a broken signature;
+  // everything else verifies.
+  const damaged = join(home, 'damaged.txt');
+  writeFileSync(
+    join(bin, 'codesign'),
+    [
+      '#!/bin/sh',
+      'app=""; for a in "$@"; do app="$a"; done',
+      `if [ -f "${damaged}" ] && grep -qxF "$app" "${damaged}"; then printf "%s: a sealed resource is missing or invalid\\nIn architecture: arm64\\n" "$app" >&2; exit 1; fi`,
+      'exit 0',
+    ].join('\n'),
+    { mode: 0o755 },
+  );
   writeFileSync(
     join(bin, 'open'),
     ['#!/bin/sh', `: > "${openArgv}"`, `for a in "$@"; do printf '%s\\n' "$a" >> "${openArgv}"; done`, 'exit 0'].join('\n'),
@@ -644,6 +657,34 @@ function runMac(home: string): { opened: string[]; stderr: string; status: numbe
 }
 
 describe('macOS app discovery', () => {
+  it('skips an app macOS calls damaged and runs the next good one', () => {
+    // A broken /Applications Chromium.app ahead of a good engine made `tron`
+    // pop Gatekeeper's "Chromium is damaged" dialog instead of starting.
+    const home = mkdtempSync(join(tmpdir(), 'tron-launcher-'));
+    homes.push(home);
+    const broken = join(home, 'root', 'Applications', 'Chromium.app');
+    mkdirSync(join(broken, 'Contents', 'MacOS'), { recursive: true });
+    writeFileSync(join(broken, 'Contents', 'MacOS', 'Chromium'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    writeFileSync(join(home, 'damaged.txt'), `${broken}\n`);
+    const good = caskApp(home, '157.0.8103.78-1.1');
+    const { opened, stderr, status } = runMac(home);
+    expect(status).toBe(0);
+    expect(opened.slice(0, 2)).toEqual(['-na', good]);
+    expect(stderr).toContain(`skipping damaged ${broken} (a sealed resource is missing or invalid)`);
+  });
+
+  it('says the engine is damaged when every app it finds is', () => {
+    const home = mkdtempSync(join(tmpdir(), 'tron-launcher-'));
+    homes.push(home);
+    const app = caskApp(home, '157.0.8103.78-1.1');
+    writeFileSync(join(home, 'damaged.txt'), `${app}\n`);
+    const { opened, stderr, status } = runMac(home);
+    expect(status).toBe(1);
+    expect(opened).toEqual([]);
+    expect(stderr).toContain('macOS says it is damaged');
+    expect(stderr).not.toContain('runs Ungoogled Chromium ONLY');
+  });
+
   it('runs the cask app through the Caskroom when appdir is not /Applications', () => {
     const home = mkdtempSync(join(tmpdir(), 'tron-launcher-'));
     homes.push(home);
