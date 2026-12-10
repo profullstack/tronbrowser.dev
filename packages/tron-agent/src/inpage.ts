@@ -20,9 +20,9 @@ export function queryExpr(selector: string): string {
     const exact = /^".*"$/.test(raw);
     const want = (exact ? raw.slice(1, -1) : raw).toLowerCase();
     const norm = (el) => (el.innerText ?? el.textContent ?? '').replace(/\\s+/g, ' ').trim().toLowerCase();
-    const hits = all('body *').filter((el) => !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName) && (exact ? norm(el) === want : norm(el).includes(want)));
+    const hits = all('*').filter((el) => !/^(HTML|HEAD|BODY|TITLE|SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName) && (exact ? norm(el) === want : norm(el).includes(want)));
     const set = new Set(hits);
-    for (const el of hits) for (let p = el.parentElement; p; p = p.parentElement) set.delete(p);
+    for (const el of hits) for (let p = el.parentNode; p; p = p.parentNode || p.host) set.delete(p);
     for (const b of all('input[type=button],input[type=submit]')) if (exact ? b.value.toLowerCase() === want : b.value.toLowerCase().includes(want)) set.add(b);
     return [...set];
   }

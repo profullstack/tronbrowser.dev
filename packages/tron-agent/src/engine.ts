@@ -49,7 +49,7 @@ export class Tab {
 
 const INTERACTIVE = new Set('button link textbox searchbox checkbox radio combobox listbox option menuitem menuitemcheckbox menuitemradio switch tab slider spinbutton treeitem file clickable colorwell date popupbutton disclosuretriangle scrollbar'.split(' '));
 const CONTENT = new Set('heading img image cell gridcell columnheader rowheader listitem article region main navigation alert status dialog alertdialog iframe figure'.split(' '));
-const NOISE = new Set('none generic inlinetextbox linebreak statictext rootwebarea layouttable layouttablerow layouttablecell ignored presentation'.split(' '));
+const NOISE = new Set('none generic labeltext paragraph inlinetextbox linebreak statictext rootwebarea layouttable layouttablerow layouttablecell ignored presentation'.split(' '));
 
 export interface SnapshotOptions { interactive?: boolean; compact?: boolean; depth?: number; selector?: string; urls?: boolean; all?: boolean; grep?: string }
 export interface Snapshot { url: string; title: string; timestamp: string; tab: string; elements: Omit<RefInfo, 'backend' | 'frame'>[]; focusedRef?: string; text: string; note?: string }
@@ -72,9 +72,14 @@ export function domainAllowed(url: string, list: string[]): boolean {
   });
 }
 
+function preview(p: J): string {
+  const items = (p.properties as J[]).map((x) => (p.subtype === 'array' ? x.value : `${x.name}: ${x.value}`)).join(', ') + (p.overflow ? ', ...' : '');
+  return p.subtype === 'array' ? `[${items}]` : `{${items}}`;
+}
+
 export function globToRegex(glob: string): RegExp {
   if (glob.length > 2 && glob.startsWith('/') && glob.endsWith('/')) return new RegExp(glob.slice(1, -1));
-  const src = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0001').replace(/\*/g, '[^/]*').replace(/\u0001/g, '.*').replace(/\?/g, '\\?');
+  const src = glob.split('**').map((p) => p.replace(/[.+^${}()|[\]\\?]/g, '\\$&').replace(/\*/g, '[^/]*')).join('.*');
   return new RegExp(glob.includes('://') || glob.startsWith('*') ? `^${src}$` : src);
 }
 
@@ -303,7 +308,7 @@ export class Engine {
         tab.dialog = undefined;
         return;
       case 'Runtime.consoleAPICalled': {
-        const text = (p.args as J[]).map((a) => (a.value !== undefined ? (typeof a.value === 'string' ? a.value : JSON.stringify(a.value)) : a.unserializableValue ?? a.description ?? a.type)).join(' ');
+        const text = (p.args as J[]).map((a) => (a.value !== undefined ? (typeof a.value === 'string' ? a.value : JSON.stringify(a.value)) : a.unserializableValue ?? (a.preview && a.subtype !== 'error' ? preview(a.preview) : a.description) ?? a.type)).join(' ');
         tab.console.push({ type: p.type, text, url: p.stackTrace?.callFrames?.[0]?.url, at: Date.now() });
         if (tab.console.length > 1000) tab.console.shift();
         return;
@@ -315,6 +320,7 @@ export class Engine {
         return;
       }
       case 'Network.requestWillBeSent': {
+        if (p.request.url.startsWith('data:')) return;
         if (p.redirectResponse) this.#netResponse(tab, p.requestId, p.redirectResponse);
         tab.inflight.add(p.requestId);
         tab.net.push({ id: `r${++tab.netSeq}`, requestId: p.requestId, session: s, method: p.request.method, url: p.request.url, type: String(p.type ?? 'other').toLowerCase(), start: p.timestamp, wall: p.wallTime, reqHeaders: p.request.headers, ...(p.request.postData !== undefined ? { postData: p.request.postData } : {}) });
@@ -476,9 +482,21 @@ export class Engine {
     const tab = await this.tab();
     this.#dialogCheck(tab);
     const ctx = o.top ? { session: tab.session } : await this.#context(tab);
-    const r = await this.cdp.send('Runtime.evaluate', { expression, returnByValue: !o.handle, awaitPromise: true, userGesture: true, replMode: !o.handle && !o.top, ...('contextId' in ctx ? { contextId: ctx.contextId } : {}) }, ctx.session, o.timeoutMs ?? this.opts.timeoutMs);
-    if (r.exceptionDetails) throw new AgentError('page_error', (r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'evaluation failed').split('\n').slice(0, 3).join('\n'));
-    return o.handle ? { objectId: r.result.objectId, session: ctx.session } : r.result.value;
+    const ms = o.timeoutMs ?? this.opts.timeoutMs;
+    const fail = (d: J): void => {
+      if (d) throw new AgentError('page_error', (d.exception?.description ?? d.text ?? 'evaluation failed').split('\n').slice(0, 3).join('\n'));
+    };
+    // REPL mode allows top-level await and redeclaring a const, but hands back
+    // a promise unresolved, so wait for that separately.
+    let r = await this.cdp.send('Runtime.evaluate', { expression, awaitPromise: true, userGesture: true, replMode: true, ...('contextId' in ctx ? { contextId: ctx.contextId } : {}) }, ctx.session, ms);
+    fail(r.exceptionDetails);
+    if (r.result.subtype === 'promise') {
+      r = await this.cdp.send('Runtime.awaitPromise', { promiseObjectId: r.result.objectId }, ctx.session, ms);
+      fail(r.exceptionDetails);
+    }
+    if (o.handle) return { objectId: r.result.objectId, session: ctx.session };
+    if (!r.result.objectId) return r.result.value ?? r.result.unserializableValue;
+    return this.call({ objectId: r.result.objectId, session: ctx.session }, 'function () { return this; }');
   }
 
   #dialogCheck(tab: Tab): void {
@@ -740,6 +758,8 @@ export class Engine {
       const i = await this.info();
       if (i.url !== before.url) Object.assign(out, i);
     }
+    // A popup takes the foreground, and Chromium stops drawing the tab behind it.
+    if (this.tabs.length > before.tabs) await this.cdp.send('Target.activateTarget', { targetId: tab.targetId }).catch(() => {});
     if (this.tabs.length > before.tabs) out.newTab = this.tabs.slice(before.tabs).map((t) => `${t.id} ${t.url}`).join(', ');
     return out;
   }
@@ -891,6 +911,7 @@ export class Engine {
           return;
         }
         // An option list inside a closed <select> is noise: the value says which.
+        if (/^(date|datetime|inputtime|colorwell|time)$/.test(role)) return;
         if (role === 'option' || (role === 'combobox' && (n.childIds?.length ?? 0) > 0 && n.childIds.every((c: string) => /^(menulistpopup|listbox)$/i.test(by.get(c)?.role?.value ?? '')))) return;
         for (const c of n.childIds ?? []) {
           const k = by.get(c);
@@ -944,6 +965,7 @@ export class Engine {
     const tab = await this.tab();
     this.#dialogCheck(tab);
     const format = o.format ?? 'png';
+    await this.cdp.send('Target.activateTarget', { targetId: tab.targetId }).catch(() => {});
     let clip: J;
     if (o.selector) {
       const h = await this.find(o.selector);

@@ -16,6 +16,7 @@ curl -fsSL https://tronbrowser.dev/install.sh | sh
 | `tron <url> [url...]` | Open one or more URLs in TronBrowser |
 | `tron open <url>` | Explicit form of the above |
 | `tron` | Launch the browser |
+| `tron agent <command>` | Drive a browser: snapshots, clicks, forms. See https://tronbrowser.dev/agent.md |
 | `tron upgrade` | Update to the latest release |
 | `tron remove` | Uninstall (keeps your profile data) |
 | `tron version` | Print the installed version |
