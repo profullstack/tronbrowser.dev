@@ -69,7 +69,7 @@ for (const [name, n] of [['back', -1], ['forward', 1]] as const) def({ name, gro
 def({ name: 'reload', group: 'Pages', cat: 'navigate', args: '', help: 'Reload the page', async run(c) { const r = await c.engine.reload(); return page(`${r.title}\n${r.url}`, r); } });
 def({ name: 'pushstate', group: 'Pages', cat: 'navigate', args: '<url>', help: 'Navigate a single-page app without reloading', async run(c, a) {
   const u = JSON.stringify(need(a.pos[0], 'url'));
-  return act(c, `pushed ${a.pos[0]}`, async () => { await c.engine.eval(`window.next?.router?.push ? void window.next.router.push(${u}) : (history.pushState(null, '', ${u}), dispatchEvent(new PopStateEvent('popstate')), undefined)`, { top: true }); });
+  return act(c, `pushed ${a.pos[0]}`, async () => { await c.engine.evaluate(`window.next?.router?.push ? void window.next.router.push(${u}) : (history.pushState(null, '', ${u}), dispatchEvent(new PopStateEvent('popstate')), undefined)`, { top: true }); });
 } });
 def({ name: 'read', group: 'Pages', cat: 'read', args: '[url]', flags: 'outline,grep:s', help: 'The page (or a URL opened first) as markdown. --outline: headings only', async run(c, a) {
   if (a.pos[0]) await c.engine.goto(a.pos[0]);
@@ -129,11 +129,10 @@ def({ name: 'is', group: 'Looking', cat: 'get', args: '<visible|enabled|checked|
   try { v = await c.engine.call(await c.engine.find(need(a.pos[1], 'element'), a.pos[0] === 'visible' ? 500 : undefined), fn); } catch (e) { if (a.pos[0] !== 'visible' || !(e instanceof AgentError) || !/not_found|stale_ref/.test(e.code)) throw e; }
   return t(String(v), { [a.pos[0]!]: v });
 } });
-def({ name: 'eval', group: 'Looking', cat: 'eval', args: '[script]', flags: 'stdin,file:s,base64/b', help: 'Run JavaScript in the page and print what it returns', async run(c, a) {
+def({ name: 'eval', group: 'Looking', cat: 'eval', args: '[script]', flags: 'stdin,file:s', help: 'Run JavaScript in the page and print what it returns', async run(c, a) {
   let js = a.f.file ? (await needHost(c).read(a.f.file)).toString() : a.f.stdin || a.pos[0] === '-' ? c.host?.stdin : a.pos.join(' ');
   js = need(js, 'script');
-  if (a.f.base64) js = Buffer.from(js, 'base64').toString();
-  const v = await c.engine.eval(js);
+  const v = await c.engine.evaluate(js);
   return page(typeof v === 'string' ? v : v === undefined ? 'undefined' : JSON.stringify(v, null, 2), { result: v ?? null });
 } });
 
@@ -237,8 +236,8 @@ def({ name: 'mouse', group: 'Acting', cat: 'interact', args: '<move|down|up|whee
 def({ name: 'highlight', group: 'Acting', cat: 'get', args: '<target>', help: 'Outline an element for a person watching', run: async (c, a) => { const h = await c.engine.find(need(a.pos[0], 'target')); await c.engine.call(h, `function () { this.scrollIntoView({ block: 'center' }); const o = this.style.outline; this.style.outline = '3px solid #e11d48'; setTimeout(() => { this.style.outline = o; }, 4000); }`); return t(`highlighted ${h.label}`); } });
 def({ name: 'clipboard', group: 'Acting', cat: 'interact', args: '<read|write|copy|paste> [text]', help: "The browser's clipboard", async run(c, a) {
   await c.engine.cdp.send('Browser.grantPermissions', { permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] }).catch(() => {});
-  if (a.pos[0] === 'read') { const v = await c.engine.eval('navigator.clipboard.readText()', { top: true }); return page(v, { text: v }); }
-  if (a.pos[0] === 'write') { await c.engine.eval(`navigator.clipboard.writeText(${JSON.stringify(need(a.pos[1], 'text'))})`, { top: true }); return t('copied'); }
+  if (a.pos[0] === 'read') { const v = await c.engine.evaluate('navigator.clipboard.readText()', { top: true }); return page(v, { text: v }); }
+  if (a.pos[0] === 'write') { await c.engine.evaluate(`navigator.clipboard.writeText(${JSON.stringify(need(a.pos[1], 'text'))})`, { top: true }); return t('copied'); }
   if (a.pos[0] === 'copy' || a.pos[0] === 'paste') return act(c, a.pos[0], () => c.engine.key(parseKey(a.pos[0] === 'copy' ? 'mod+c' : 'mod+v')));
   throw new AgentError('usage', 'clipboard read|write|copy|paste');
 } });
@@ -269,8 +268,8 @@ def({ name: 'wait', group: 'Acting', cat: 'wait', args: '[target|ms]', flags: 's
   const [x] = a.pos;
   if (a.f.load) { await e.waitLoad(a.f.load, ms); return t(`page reached ${a.f.load}`); }
   if (a.f.url) { const re = globToRegex(a.f.url); await e.until(`the URL to match ${a.f.url}`, async () => re.test((await e.info()).url), ms); return page((await e.info()).url); }
-  if (a.f.text) { await e.until(`the text ${JSON.stringify(a.f.text)}`, () => e.eval(`document.body.innerText.toLowerCase().includes(${JSON.stringify(String(a.f.text).toLowerCase())})`), ms); return t(`found ${JSON.stringify(a.f.text)}`); }
-  if (a.f.fn) { await e.until('the condition', () => e.eval(a.f.fn), ms); return t('condition met'); }
+  if (a.f.text) { await e.until(`the text ${JSON.stringify(a.f.text)}`, () => e.evaluate(`document.body.innerText.toLowerCase().includes(${JSON.stringify(String(a.f.text).toLowerCase())})`), ms); return t(`found ${JSON.stringify(a.f.text)}`); }
+  if (a.f.fn) { await e.until('the condition', () => e.evaluate(a.f.fn), ms); return t('condition met'); }
   need(x, 'something to wait for');
   if (/^\d+$/.test(x!)) { await sleep(Math.min(Number(x), 300_000)); return t(`waited ${x}ms`); }
   const state = a.f.state ?? 'visible';
@@ -377,9 +376,9 @@ def({ name: 'storage', group: 'Environment', cat: 'state', args: '<local|session
   if (which !== 'local' && which !== 'session') throw new AgentError('usage', 'storage local|session [get|set|clear]');
   const s = `${which}Storage`;
   const sub = /^(get|set|clear)$/.test(rest[0] ?? '') ? rest.shift() : 'get';
-  if (sub === 'set') { await c.engine.eval(`${s}.setItem(${JSON.stringify(need(rest[0], 'key'))}, ${JSON.stringify(rest[1] ?? '')})`); return t('set'); }
-  if (sub === 'clear') { await c.engine.eval(rest[0] ? `${s}.removeItem(${JSON.stringify(rest[0])})` : `${s}.clear()`); return t('cleared'); }
-  const v = await c.engine.eval(rest[0] ? `${s}.getItem(${JSON.stringify(rest[0])})` : `({ ...${s} })`);
+  if (sub === 'set') { await c.engine.evaluate(`${s}.setItem(${JSON.stringify(need(rest[0], 'key'))}, ${JSON.stringify(rest[1] ?? '')})`); return t('set'); }
+  if (sub === 'clear') { await c.engine.evaluate(rest[0] ? `${s}.removeItem(${JSON.stringify(rest[0])})` : `${s}.clear()`); return t('cleared'); }
+  const v = await c.engine.evaluate(rest[0] ? `${s}.getItem(${JSON.stringify(rest[0])})` : `({ ...${s} })`);
   return page(typeof v === 'string' ? v : JSON.stringify(v, null, 2), { value: v });
 } });
 
@@ -441,18 +440,18 @@ def({ name: 'errors', group: 'Network', cat: 'read', args: '', flags: 'clear', h
 } });
 def({ name: 'vitals', group: 'Network', cat: 'read', args: '[url]', help: 'Web vitals: LCP, CLS, INP, FCP, TTFB', async run(c, a) {
   if (a.pos[0]) { await c.engine.goto(a.pos[0]); await sleep(1000); }
-  const v = await c.engine.eval(VITALS_READ, { top: true });
+  const v = await c.engine.evaluate(VITALS_READ, { top: true });
   return page(Object.entries(v).filter(([, x]) => x != null).map(([k, x]) => `${k}: ${x}`).join('\n'), v);
 } });
 def({ name: 'a11y', group: 'Network', cat: 'read', args: '[url]', help: 'Accessibility problems on the page, with the element that has each', async run(c, a) {
   if (a.pos[0]) await c.engine.goto(a.pos[0]);
-  const v: any[] = await c.engine.eval(A11Y);
+  const v: any[] = await c.engine.evaluate(A11Y);
   const order = ['critical', 'serious', 'moderate'];
   v.sort((p, q) => order.indexOf(p.impact) - order.indexOf(q.impact));
   return page(v.map((x) => `${x.impact}  ${x.rule}  ${x.element}  ${x.help}`).join('\n') || 'no problems found by these checks', { issues: v });
 } });
 def({ name: 'react', group: 'Network', cat: 'read', args: '[tree]', help: "The page's React component tree", async run(c) {
-  const v = await c.engine.eval(REACT_TREE, { top: true });
+  const v = await c.engine.evaluate(REACT_TREE, { top: true });
   if (v === null) throw new AgentError('not_found', 'no React on this page');
   return page(v, { tree: v });
 } });
@@ -460,10 +459,10 @@ def({ name: 'webmcp', group: 'Network', cat: 'eval', args: '[list|call] [tool] [
   if (a.pos[0] === 'call') {
     let args: any;
     try { args = JSON.parse(a.pos[2] ?? '{}'); } catch { throw new AgentError('usage', 'arguments must be JSON'); }
-    const v = await c.engine.eval(`(async () => { const t = window.__tronTools?.get(${JSON.stringify(need(a.pos[1], 'tool'))}); if (!t) throw new Error('the page offers no such tool'); return await t.execute(${JSON.stringify(args)}, {}); })()`, { top: true });
+    const v = await c.engine.evaluate(`(async () => { const t = window.__tronTools?.get(${JSON.stringify(need(a.pos[1], 'tool'))}); if (!t) throw new Error('the page offers no such tool'); return await t.execute(${JSON.stringify(args)}, {}); })()`, { top: true });
     return page(JSON.stringify(v, null, 2), { result: v });
   }
-  const v: any[] = await c.engine.eval(`[...(window.__tronTools?.values() ?? [])].map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }))`, { top: true });
+  const v: any[] = await c.engine.evaluate(`[...(window.__tronTools?.values() ?? [])].map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema }))`, { top: true });
   return page(v.map((x) => `${x.name}: ${x.description ?? ''}`).join('\n') || '(this page offers no tools)', { tools: v });
 } });
 def({ name: 'initscript', group: 'Network', cat: 'eval', args: '<add|remove> <script|id>', flags: 'file:s', help: 'JavaScript to run before every page loads', async run(c, a) {
@@ -627,7 +626,7 @@ export function inputSchema(c: Command): { type: 'object'; properties: Record<st
 }
 function positional(c: Command): { key: string; label: string; required: boolean; rest: boolean }[] {
   const out: { key: string; label: string; required: boolean; rest: boolean }[] = [];
-  for (const m of c.args.matchAll(/(<(?:[^<>]|<[^<>]*>)+>|\[[^\]]+\])/g)) {
+  for (const m of c.args.matchAll(/(<[^>]+>|\[[^\]]+\])/g)) {
     const label = m[1]!.slice(1, -1);
     const rest = label.endsWith('...');
     const word = /^[a-z]+$/.test(label.replace('...', '')) ? label.replace('...', '') : out.length === 0 && label.includes('|') ? 'action' : `arg${out.length + 1}`;

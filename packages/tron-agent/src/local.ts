@@ -79,7 +79,7 @@ def({ name: 'state', group: 'Logins', cat: 'state', local: true, args: '<save|lo
   switch (sub) {
     case 'save': {
       const { cookies } = await c.engine.cdp.send('Storage.getCookies');
-      const origin = await c.engine.eval(`({ origin: location.origin, localStorage: (() => { try { return { ...localStorage }; } catch { return {}; } })(), sessionStorage: (() => { try { return { ...sessionStorage }; } catch { return {}; } })() })`, { top: true });
+      const origin = await c.engine.evaluate(`({ origin: location.origin, localStorage: (() => { try { return { ...localStorage }; } catch { return {}; } })(), sessionStorage: (() => { try { return { ...sessionStorage }; } catch { return {}; } })() })`, { top: true });
       const data = { cookies, origins: [origin] };
       await mkdir(plain ? dirname(path()) : dir, { recursive: true, mode: 0o700 });
       await writeFile(path(), plain ? JSON.stringify(data, null, 2) : await seal(h.dataDir, data), { mode: 0o600 });
@@ -287,7 +287,7 @@ def({ name: 'compare', group: 'Files', cat: 'read', local: true, args: '<baselin
   const lab = await c.engine.newTab('about:blank');
   try {
     await c.engine.activate(lab, false);
-    const r = await c.engine.eval(`(async () => {
+    const r = await c.engine.evaluate(`(async () => {
       const load = async (b) => createImageBitmap(await (await fetch('data:image/png;base64,' + b)).blob());
       const [p, q] = await Promise.all([load(${JSON.stringify(base.toString('base64'))}), load(${JSON.stringify(now.data)})]);
       if (p.width !== q.width || p.height !== q.height) return { size: [p.width + 'x' + p.height, q.width + 'x' + q.height] };

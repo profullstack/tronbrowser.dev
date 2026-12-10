@@ -409,7 +409,7 @@ export class Engine {
   async info(): Promise<{ url: string; title: string }> {
     const tab = await this.tab();
     if (tab.dialog) return { url: tab.url, title: tab.title };
-    const v = await this.eval('({ url: location.href, title: document.title })', { top: true }).catch(() => null);
+    const v = await this.evaluate('({ url: location.href, title: document.title })', { top: true }).catch(() => null);
     if (v) {
       tab.url = v.url;
       tab.title = v.title;
@@ -444,7 +444,7 @@ export class Engine {
     if (state !== 'load' && state !== 'domcontentloaded') throw new AgentError('usage', 'load states: load, domcontentloaded, networkidle');
     await this.until(`the page to ${state === 'load' ? 'load' : 'become interactive'}`, async () => {
       if (state === 'load' && tab.loading) return false;
-      const r = await this.eval('document.readyState', { top: true });
+      const r = await this.evaluate('document.readyState', { top: true });
       return state === 'load' ? r === 'complete' : r !== 'loading';
     }, timeoutMs);
   }
@@ -478,7 +478,7 @@ export class Engine {
   }
 
   /** Evaluate in the current frame. Returns the value (JSON), awaiting promises. */
-  async eval(expression: string, o: { top?: boolean; handle?: boolean; timeoutMs?: number } = {}): Promise<J> {
+  async evaluate(expression: string, o: { top?: boolean; handle?: boolean; timeoutMs?: number } = {}): Promise<J> {
     const tab = await this.tab();
     this.#dialogCheck(tab);
     const ctx = o.top ? { session: tab.session } : await this.#context(tab);
@@ -512,7 +512,7 @@ export class Engine {
   // ── elements ────────────────────────────────────────────────────────────
 
   async #array(expression: string): Promise<{ objectId: string; session: string }[]> {
-    const arr = await this.eval(expression, { handle: true });
+    const arr = await this.evaluate(expression, { handle: true });
     if (!arr.objectId) return [];
     const { result } = await this.cdp.send('Runtime.getProperties', { objectId: arr.objectId, ownProperties: true }, arr.session);
     return (result as J[]).filter((x) => /^\d+$/.test(x.name) && x.value?.objectId).map((x) => ({ objectId: x.value.objectId, session: arr.session }));
@@ -737,7 +737,7 @@ export class Engine {
     if (typeable) await this.input('Input.insertText', { text: values[0] ?? '' }, h.session);
     let seen: string[] = [];
     const hit = await this.until('the option', async () => {
-      const o = await this.eval(optionExpr(values[0] ?? ''), { top: true });
+      const o = await this.evaluate(optionExpr(values[0] ?? ''), { top: true });
       if (!o.ok) seen = o.seen;
       return o.ok && o;
     }, 5000).catch(() => {
@@ -971,7 +971,7 @@ export class Engine {
       const h = await this.find(o.selector);
       await this.call(h, `function () { this.scrollIntoView({ block: 'center', behavior: 'instant' }); }`);
       const b = await this.box(h);
-      const s = await this.eval('({ x: scrollX, y: scrollY })', { top: true });
+      const s = await this.evaluate('({ x: scrollX, y: scrollY })', { top: true });
       if (!b.width || !b.height) throw new AgentError('not_visible', `${o.selector} has no size`);
       clip = { x: b.x + s.x, y: b.y + s.y, width: b.width, height: b.height, scale: 1 };
     } else if (o.full) {
@@ -989,13 +989,13 @@ export class Engine {
         if (b && b.width && b.height) marks.push({ n: e.ref.slice(2), ...b });
       }
       legend = snap.elements.map((e) => `[${e.ref.slice(2)}] ${e.ref} ${e.role} ${JSON.stringify(e.name)}`);
-      await this.eval(`(() => { const d = document.createElement('div'); d.id = '__tron_marks'; d.setAttribute('aria-hidden', 'true'); d.style.cssText = 'position:absolute;left:0;top:0;z-index:2147483647;pointer-events:none'; for (const m of ${JSON.stringify(marks)}) { const b = document.createElement('div'); b.style.cssText = 'position:absolute;box-sizing:border-box;border:2px solid #e11d48;left:' + (m.x + scrollX) + 'px;top:' + (m.y + scrollY) + 'px;width:' + m.width + 'px;height:' + m.height + 'px'; const t = document.createElement('span'); t.textContent = m.n; t.style.cssText = 'position:absolute;left:-2px;top:-2px;background:#e11d48;color:#fff;font:bold 11px/14px monospace;padding:0 3px'; b.append(t); d.append(b); } document.documentElement.append(d); })()`, { top: true });
+      await this.evaluate(`(() => { const d = document.createElement('div'); d.id = '__tron_marks'; d.setAttribute('aria-hidden', 'true'); d.style.cssText = 'position:absolute;left:0;top:0;z-index:2147483647;pointer-events:none'; for (const m of ${JSON.stringify(marks)}) { const b = document.createElement('div'); b.style.cssText = 'position:absolute;box-sizing:border-box;border:2px solid #e11d48;left:' + (m.x + scrollX) + 'px;top:' + (m.y + scrollY) + 'px;width:' + m.width + 'px;height:' + m.height + 'px'; const t = document.createElement('span'); t.textContent = m.n; t.style.cssText = 'position:absolute;left:-2px;top:-2px;background:#e11d48;color:#fff;font:bold 11px/14px monospace;padding:0 3px'; b.append(t); d.append(b); } document.documentElement.append(d); })()`, { top: true });
     }
     try {
       const r = await this.cdp.send('Page.captureScreenshot', { format, ...(format !== 'png' ? { quality: o.quality ?? 80 } : {}), ...(clip ? { clip, captureBeyondViewport: true } : {}) }, tab.session, 45_000);
       return { data: r.data, format, ...(legend ? { legend } : {}) };
     } finally {
-      if (o.annotate) await this.eval(`document.getElementById('__tron_marks')?.remove()`, { top: true }).catch(() => {});
+      if (o.annotate) await this.evaluate(`document.getElementById('__tron_marks')?.remove()`, { top: true }).catch(() => {});
     }
   }
 
