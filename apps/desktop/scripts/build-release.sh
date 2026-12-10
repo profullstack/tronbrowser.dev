@@ -82,15 +82,18 @@ stage_automation() { # dest dir
   # while (nothing installed pnpm on the release runner) and the only trace was
   # one line in the job log.
   local log="$s/../automation-build.log"
-  if ( cd "$REPO_ROOT" && pnpm --filter @tronbrowser/browser-core --filter @tronbrowser/agent-runtime --filter @tronbrowser/sdk build >"$log" 2>&1 ); then
+  if ( cd "$REPO_ROOT" && pnpm --filter @tronbrowser/browser-core --filter @tronbrowser/agent-runtime --filter @tronbrowser/sdk --filter @profullstack/tron-agent build >"$log" 2>&1 ); then
     rm -f "$log"
-    rm -rf "$s/automate" "$s/analyze" "$s/sdk"
+    rm -rf "$s/automate" "$s/analyze" "$s/sdk" "$s/agent"
     cp -R "$REPO_ROOT/packages/browser-core/dist" "$s/automate"
     printf '{\n  "type": "module"\n}\n' > "$s/automate/package.json"
     cp -R "$REPO_ROOT/packages/agent-runtime/dist" "$s/analyze"
     printf '{\n  "type": "module"\n}\n' > "$s/analyze/package.json"
     cp -R "$REPO_ROOT/packages/sdk/dist" "$s/sdk"
     printf '{\n  "type": "module"\n}\n' > "$s/sdk/package.json"
+    # packages/tron-agent has no dependencies, so its dist runs where it lies.
+    cp -R "$REPO_ROOT/packages/tron-agent/dist" "$s/agent"
+    printf '{\n  "type": "module"\n}\n' > "$s/agent/package.json"
     echo "  + bundled automation + analyze + SDK (tron snapshot/extract/analyze/run)"
   else
     echo "  ! automation runtime skipped (browser-core/agent-runtime/sdk build failed):"

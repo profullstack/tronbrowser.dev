@@ -9,6 +9,7 @@
 
 ## Docs
 
+- [tron agent](https://tronbrowser.dev/agent.md): a browser for AI agents, from the shell or over MCP. Read this to set it up
 - [Homepage](https://tronbrowser.dev/): product overview, principles, and install
 - [Privacy](https://tronbrowser.dev/privacy): data practices behind the "no telemetry" claim
 - [Engineering PRD](https://github.com/profullstack/tronbrowser.dev/blob/main/docs/tronbrowser-prd.md): full product/engineering specification

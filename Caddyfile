@@ -70,7 +70,7 @@
 	# (no content hashing yet — don't let stale JS strand logged-in users).
 	@images path *.svg *.png *.ico
 	header @images Cache-Control "public, max-age=86400"
-	@code path *.js *.css *.html / /privacy /terms /login /settings /dns /push
+	@code path *.js *.css *.html / /privacy /terms /agent /login /settings /dns /push
 	header @code Cache-Control "public, max-age=60, must-revalidate"
 
 	encode gzip zstd
@@ -80,6 +80,8 @@
 	rewrite @privacy /privacy.html
 	@terms path /terms
 	rewrite @terms /terms.html
+	@agent path /agent /agent/
+	rewrite @agent /agent.html
 	@login path /login
 	rewrite @login /login.html
 	@settings path /settings

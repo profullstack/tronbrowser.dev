@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>tron agent: a browser for AI agents · TronBrowser</title>
+<meta name="description" content="Give your coding agent a real browser from the shell or over MCP: page snapshots with short refs, clicks, forms, network, recordings. Runs on your machine or on a rented c0mpute node." />
+<link rel="canonical" href="https://tronbrowser.dev/agent" />
+<link rel="alternate" type="text/markdown" href="/agent.md" />
+<link rel="icon" href="/logo.svg" type="image/svg+xml" />
+<meta name="theme-color" content="#05070d" />
+<style>
+  :root { --bg:#05070d; --fg:#cfe8ff; --muted:#8aa0cc; --cyan:#34e7ff; --line:#1b2540; }
+  body { margin:0 auto; max-width:860px; padding:48px 20px; background:var(--bg); color:var(--fg); font:16px/1.7 ui-monospace,Menlo,monospace; }
+  h1 { color:#fff; text-wrap:balance; } h2 { color:var(--cyan); margin-top:40px; font-size:18px; }
+  a { color:var(--cyan); } .muted { color:var(--muted); }
+  pre { overflow-x:auto; padding:14px; border:1px solid var(--line); border-radius:8px; line-height:1.5; font-size:14px; }
+  .prompt { display:flex; gap:12px; align-items:center; border:1px solid var(--cyan); border-radius:8px; padding:12px 14px; }
+  .prompt code { flex:1; min-width:0; overflow-wrap:anywhere; } button { font:inherit; padding:6px 14px; background:var(--cyan); color:#05070d; border:0; border-radius:6px; cursor:pointer; }
+  dl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); gap:6px 18px; font-size:14px; } dt { color:#fff; overflow-wrap:anywhere; } dd { margin:0; color:var(--muted); }
+  @media (max-width:600px) { dl { grid-template-columns:1fr; } dd { margin-bottom:10px; } }
+</style>
+  <script type="module" data-webmcp src="https://cdn.jsdelivr.net/npm/@profullstack/webmcp@0/src/embed.js" data-pages='{"home":"/","agent":"/agent","terms":"/terms"}'></script>
+</head>
+<body>
+<main>
+  <nav><a href="/">← Home</a></nav>
+  <h1>A browser for your AI agent</h1>
+  <p>Paste this into Claude Code, Codex, or whatever you use:</p>
+  <div class="prompt"><code id="prompt">Set up tron agent for yourself by reading https://tronbrowser.dev/agent.md</code><button type="button" id="copy">Copy</button></div>
+  <h2>What your agent sees</h2>
+<pre>$ tron agent goto shop.example
+$ tron agent snapshot -i
+@e1 link "Cart"
+@e2 textbox "Email" [required]
+@e3 button "Check out"
+
+$ tron agent fill @e2 "me@example.com"
+filled @e2
+$ tron agent click @e3
+clicked @e3
+url: https://shop.example/pay</pre>
+  <p>A page becomes a short list. Your agent acts on a ref, and the answer says what changed, so it reads a few lines instead of a whole page. It works through iframes and shadow DOM, and a ref from an old page is refused instead of clicking the wrong thing.</p>
+  <h2>Run it</h2>
+<pre>npx -y @profullstack/tron-agent goto example.com     # no install
+tron agent goto example.com                          # with TronBrowser
+claude mcp add tron -- npx -y @profullstack/tron-agent mcp</pre>
+  <p>Watch what it is doing, and take over, with <code>tron agent dashboard</code>.</p>
+  <h2>Or run it on someone else's machine</h2>
+<pre>tron agent c0mpute start --minutes 30 --yes</pre>
+  <p>This rents a browser on <a href="https://c0mpute.com/rent/browser">c0mpute</a> by the minute and points every command at it. You get a link to watch it live from your phone.</p>
+  <h2>Keep it on a lead</h2>
+<pre>--allowed-domains "shop.com,*.shop.com"   # it cannot leave
+--confirm-actions click,fill              # it has to ask first
+--policy policy.json                      # allow and deny by kind of action
+--content-boundaries                      # page text is marked as data
+tron agent auth login github              # it signs in without seeing the password</pre>
+  <p class="muted">These catch an agent's mistakes. They are not a sandbox: an agent with your shell can run other things.</p>
+  <h2>Every command</h2>
+  <h3>Pages</h3>
+  <dl>
+    <dt>goto [url]</dt><dd>Open a URL in the current tab (starts a browser if none is running). --wait load|domcontentloaded|networkidle|none</dd>
+    <dt>back</dt><dd>Go back in history</dd>
+    <dt>forward</dt><dd>Go forward in history</dd>
+    <dt>reload</dt><dd>Reload the page</dd>
+    <dt>pushstate &lt;url></dt><dd>Navigate a single-page app without reloading</dd>
+    <dt>read [url]</dt><dd>The page (or a URL opened first) as markdown. --outline: headings only</dd>
+  </dl>
+  <h3>Looking</h3>
+  <dl>
+    <dt>snapshot</dt><dd>The page as a tree with @refs to act on. -i only things to act on, -c drop structure, -d depth, -s scope, -g filter, --delta only what changed</dd>
+    <dt>screenshot [path]</dt><dd>A picture of the page. --full, --annotate (numbers match @refs), -s one element, --if-changed</dd>
+    <dt>pdf &lt;path></dt><dd>Save the page as a PDF</dd>
+    <dt>get &lt;text|html|value|attr|title|url|count|box|styles> [target] [name]</dt><dd>Read one thing: get text @e3, get attr @e3 href, get count li, get url</dd>
+    <dt>is &lt;visible|enabled|checked|editable> &lt;target></dt><dd>Ask yes or no about an element</dd>
+    <dt>eval [script]</dt><dd>Run JavaScript in the page and print what it returns</dd>
+  </dl>
+  <h3>Acting</h3>
+  <dl>
+    <dt>click &lt;target></dt><dd>Click an element: click @e3, click "text=Sign in"</dd>
+    <dt>dblclick &lt;target></dt><dd>Double-click</dd>
+    <dt>fill &lt;target> &lt;text></dt><dd>Replace what is in a field</dd>
+    <dt>type &lt;target> &lt;text></dt><dd>Type at the end of a field, one key at a time</dd>
+    <dt>press &lt;key></dt><dd>Press a key or shortcut: press Enter, press Control+a</dd>
+    <dt>keydown &lt;key></dt><dd>Hold a key</dd>
+    <dt>keyup &lt;key></dt><dd>Let a key go</dd>
+    <dt>keyboard &lt;type|insert> &lt;text></dt><dd>Type into whatever has focus</dd>
+    <dt>hover &lt;target></dt><dd>Move the mouse over an element</dd>
+    <dt>focus &lt;target></dt><dd>Focus an element</dd>
+    <dt>check &lt;target></dt><dd>Tick a checkbox, radio or switch</dd>
+    <dt>uncheck &lt;target></dt><dd>Untick it</dd>
+    <dt>select &lt;target> &lt;value...></dt><dd>Pick options by value or label (native and custom dropdowns)</dd>
+    <dt>drag &lt;from> &lt;to></dt><dd>Drag one element onto another</dd>
+    <dt>upload &lt;target> &lt;file...></dt><dd>Attach files to a file input</dd>
+    <dt>scroll &lt;up|down|left|right|top|bottom> [px]</dt><dd>Scroll the page, or one element with -s</dd>
+    <dt>scrollintoview &lt;target></dt><dd>Scroll until an element shows</dd>
+    <dt>tap &lt;target></dt><dd>Touch an element (for mobile emulation)</dd>
+    <dt>mouse &lt;move|down|up|wheel|click> [a] [b]</dt><dd>The raw mouse: mouse move 100 200, mouse click 100 200, mouse down, mouse wheel 300</dd>
+    <dt>highlight &lt;target></dt><dd>Outline an element for a person watching</dd>
+    <dt>clipboard &lt;read|write|copy|paste> [text]</dt><dd>The browser's clipboard</dd>
+    <dt>find &lt;role|text|label|placeholder|alt|title|testid|first|last|nth> &lt;value> [action] [text]</dt><dd>Find the way a person would, then act: find role button click --name "Sign in", find label Email fill me@x.com. Actions: click fill type check uncheck hover select text (default text)</dd>
+    <dt>wait [target|ms]</dt><dd>Wait for an element, a time, --text, --url &lt;glob>, --load networkidle, or --fn &lt;js>. --state visible|hidden|attached|detached</dd>
+  </dl>
+  <h3>Tabs</h3>
+  <dl>
+    <dt>tab [list|new|close|&lt;tab>] [url|tab]</dt><dd>List tabs, or: tab new [url] [--label docs], tab t2, tab close [t2]</dd>
+    <dt>frame [main|&lt;target>]</dt><dd>Aim commands at an iframe (by name, URL, ref or selector), or back at main. With nothing: list them</dd>
+    <dt>dialog &lt;accept|dismiss|status> [text]</dt><dd>Answer a confirm or prompt (alerts close themselves)</dd>
+  </dl>
+  <h3>Environment</h3>
+  <dl>
+    <dt>set &lt;viewport|device|geo|offline|network|cpu|headers|credentials|media|useragent|timezone|locale> [values...]</dt><dd>set viewport 390 844 | device "iPhone 15" | geo 48.85 2.35 | offline on | network slow3g | cpu 4 | headers '{"x":"y"}' | credentials user pass | media dark | useragent ... | timezone Europe/Paris | locale fr-FR</dd>
+    <dt>cookies [get|set|clear] [name] [value]</dt><dd>List, set or clear cookies</dd>
+    <dt>storage &lt;local|session> [get|set|clear] [key] [value]</dt><dd>localStorage and sessionStorage</dd>
+  </dl>
+  <h3>Network</h3>
+  <dl>
+    <dt>network &lt;requests|request|route|unroute|har> [id|url|start|stop] [path]</dt><dd>network requests [--filter api --type fetch --status 4xx] | request r12 | route &lt;glob> --abort or --body &lt;json> | unroute [glob] | har start | har stop &lt;path></dd>
+    <dt>console</dt><dd>What the page logged. --level error,warning</dd>
+    <dt>errors</dt><dd>Uncaught errors on the page</dd>
+    <dt>vitals [url]</dt><dd>Web vitals: LCP, CLS, INP, FCP, TTFB</dd>
+    <dt>a11y [url]</dt><dd>Accessibility problems on the page, with the element that has each</dd>
+    <dt>react [tree]</dt><dd>The page's React component tree</dd>
+    <dt>webmcp [list|call] [tool] [json]</dt><dd>Tools the page itself offers agents (WebMCP)</dd>
+    <dt>initscript &lt;add|remove> &lt;script|id></dt><dd>JavaScript to run before every page loads</dd>
+    <dt>locator &lt;target></dt><dd>A selector that survives for use in a test</dd>
+    <dt>diff &lt;snapshot|url> [url1] [url2]</dt><dd>What changed since the last snapshot, or between two pages</dd>
+  </dl>
+  <h3>Logins</h3>
+  <dl>
+    <dt>state &lt;save|load|list|show|clear> [name|path]</dt><dd>Keep a login: state save work, later state load work. Saved encrypted; a path ending in .json is plain</dd>
+    <dt>auth &lt;save|login|list|show|delete> [name]</dt><dd>A password vault the agent can use but not read: auth save gh --url ... --username ... --password-stdin, then auth login gh</dd>
+  </dl>
+  <h3>Files</h3>
+  <dl>
+    <dt>download &lt;target> &lt;path></dt><dd>Click something that downloads, and save the file</dd>
+    <dt>record &lt;start|stop> [path.webm|path.mp4]</dt><dd>Film the page (needs ffmpeg)</dd>
+    <dt>profiler &lt;start|stop> [path.json]</dt><dd>A performance trace for DevTools or ui.perfetto.dev</dd>
+    <dt>heap &lt;path.heapsnapshot></dt><dd>A memory snapshot for DevTools</dd>
+    <dt>compare &lt;baseline.png> [diff.png]</dt><dd>How far the page has moved from a saved screenshot, pixel by pixel</dd>
+    <dt>trace &lt;start|stop|status> [path.json]</dt><dd>Record what you do, to replay later (passwords are left out)</dd>
+    <dt>replay &lt;path.json></dt><dd>Run a trace again, finding each element by its role and name</dd>
+  </dl>
+  <p>Same thing as text, for your agent: <a href="/agent.md">agent.md</a></p>
+</main>
+<script>document.getElementById('copy').onclick=async(e)=>{await navigator.clipboard.writeText(document.getElementById('prompt').textContent);e.target.textContent='Copied';setTimeout(()=>e.target.textContent='Copy',1500)}</script>
+<div data-profullstack-footer data-site="https://tronbrowser.dev/" data-since="2026" data-tagline="MIT License" data-links='[{"label":"Home","href":"/"},{"label":"Store","href":"/store/"},{"label":"Install guide","href":"/store/install-guide.html"},{"label":"Publish","href":"/store/submit.html"},{"label":"Privacy","href":"/privacy"},{"label":"Terms","href":"/terms"},{"label":"GitHub","href":"https://github.com/profullstack/tronbrowser.dev"},{"label":"Releases","href":"https://github.com/profullstack/tronbrowser.dev/releases"},{"label":"Tor mirror","href":"http://5nlx2hye6lddy4zki4xv3oteoxgerfd3343haizoicmonfb2ediy5gyd.onion","rel":"noopener noreferrer"}]' data-badges='[{"src":"https://logicsrc.com/openicon/set/hq/svg/built-indie.svg","href":"https://built.indie.pit.world/for?site=https://tronbrowser.dev/","alt":"Find this site on built.indie","width":32,"height":32},{"src":"https://logicsrc.com/openicon/set/hq/svg/pwamart.svg","href":"https://pwamart.com/for?site=https://tronbrowser.dev/","alt":"Find this site on PwaMart","width":32,"height":32}]'><footer class="pfs-footer" data-pfs-footer="0.6.10"><style>.pfs-footer{--pfs-footer-muted:color-mix(in srgb,currentColor 62%,transparent);--pfs-footer-gap:.5rem 1.25rem;--pfs-footer-size:.875rem;border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);font-size:var(--pfs-footer-size);line-height:1.5;color:inherit}.pfs-footer__inner{max-width:72rem;margin:0 auto;padding:.85rem 1rem;display:flex;flex-direction:column;align-items:center;gap:.4rem;text-align:center}.pfs-footer a{color:var(--pfs-footer-muted);text-decoration:none}.pfs-footer a:hover,.pfs-footer a:focus-visible{color:inherit;text-decoration:underline}.pfs-footer__links{display:flex;flex-wrap:wrap;justify-content:center;gap:.35rem 1rem}.pfs-footer__ring{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:.4rem}.pfs-footer__badges{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:.4rem}.pfs-footer a.pfs-footer__badge{display:inline-block;line-height:0}.pfs-footer__badge img{display:block;width:200px;height:44px;max-width:100%}.pfs-footer__badge--site img{width:auto;height:auto}.pfs-footer__badge--publisher img{width:32px;height:32px;max-width:none;object-fit:contain}.pfs-footer__badge--square img{width:32px;height:32px;max-width:none;object-fit:contain}.pfs-footer__news{display:flex;justify-content:center}.pfs-footer__sub{display:flex;align-items:center;gap:.35rem;margin:0;flex-wrap:wrap;justify-content:center}.pfs-footer__sub input[type=email]{font:inherit;font-size:.8125rem;color:inherit;background:transparent;width:13.5rem;max-width:62vw;padding:.2rem .5rem;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:.35rem}.pfs-footer__sub input[type=email]::placeholder{color:var(--pfs-footer-muted);opacity:1}.pfs-footer__sub input[type=email]:focus-visible{outline:2px solid color-mix(in srgb,currentColor 45%,transparent);outline-offset:1px}.pfs-footer__sub button{font:inherit;font-size:.8125rem;color:var(--pfs-footer-muted);background:transparent;padding:.2rem .6rem;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:.35rem;cursor:pointer}.pfs-footer__sub button:hover,.pfs-footer__sub button:focus-visible{color:inherit}.pfs-footer__hp{position:absolute!important;left:-9999px!important;width:1px;height:1px;opacity:0}.pfs-footer__sub+.pfs-footer__sublink{display:none}.pfs-footer__msg{flex-basis:100%;text-align:center;font-size:.8125rem;color:var(--pfs-footer-muted)}.pfs-footer__msg:empty{display:none}.pfs-footer__msg[data-state=ok]{color:inherit}.pfs-footer__msg[data-state=error]{color:#d92d20;color:light-dark(#b42318,#f97066)}.pfs-footer__copy{margin:0;color:var(--pfs-footer-muted)}.pfs-footer__copy a{color:inherit}.pfs-footer__tagline{display:inline-block;white-space:nowrap}.pfs-footer__brand{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle;margin-inline:.35rem;padding:2px 4px;border-radius:3px;background:#202124;line-height:0}.pfs-footer__brand img{display:block;width:20px;height:11px;max-width:none}</style><div class="pfs-footer__inner"><nav class="pfs-footer__links" aria-label="Footer"><a href="/">Home</a><a href="/store/">Store</a><a href="/store/install-guide.html">Install guide</a><a href="/store/submit.html">Publish</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://github.com/profullstack/tronbrowser.dev">GitHub</a><a href="https://github.com/profullstack/tronbrowser.dev/releases">Releases</a><a href="http://5nlx2hye6lddy4zki4xv3oteoxgerfd3343haizoicmonfb2ediy5gyd.onion" rel="noopener noreferrer">Tor mirror</a><a href="https://pit.world/pro">Find a pro</a><a href="https://profullstack.com/terms">Terms</a><a href="https://profullstack.com/privacy">Privacy</a><a href="https://profullstack.com/media">Media</a><a href="https://github.com/profullstack" rel="noopener noreferrer">GitHub</a><a href="https://discord.gg/U7dEXfBA3s" rel="noopener noreferrer">Discord</a><a href="https://x.com/profullstackinc" rel="noopener noreferrer">X</a><a href="https://luma.com/profullstack" rel="noopener noreferrer">Events</a><a href="https://luma.com/mergenlaunch" rel="noopener noreferrer">Register for Event</a><a href="https://pairux.com/@profullstack" rel="noopener noreferrer">PairUX</a><a href="https://pairux.com/@moshcoding" rel="noopener noreferrer">Moshcoding</a></nav><nav class="pfs-footer__links" aria-label="Profullstack products"><a href="https://profullstack.com/stack/build">Agentic site builder</a><a href="https://crawlproof.com/surveys">CrawlProof Surveys</a></nav><nav class="webring pfs-footer__ring" aria-label="Profullstack webring"><a href="https://rssamplifier.com/ring/profullstack/previous?from=https%3A%2F%2Ftronbrowser.dev%2F" rel="prev" title="Previous site">&lt;&lt;</a><a href="https://rssamplifier.com/ring/profullstack">Profullstack</a><a href="https://rssamplifier.com/ring/profullstack/next?from=https%3A%2F%2Ftronbrowser.dev%2F" rel="next" title="Next site">&gt;&gt;</a></nav><div class="pfs-footer__news"><form class="pfs-footer__sub" action="https://pit.world/subscribe" method="post" autocomplete="on"><input type="hidden" name="site" value="tronbrowser.dev"><label for="pfs-footer-email">Email</label><input id="pfs-footer-email" type="email" name="email" required maxlength="254" autocomplete="email" placeholder="Email for our newsletter" aria-label="Email address for the Profullstack newsletter"><input class="pfs-footer__hp" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true"><button type="submit">Subscribe</button><span class="pfs-footer__msg" role="status" aria-live="polite"></span><script>(function wireSubscribe(form) {
+  if (!form || form.getAttribute('data-pfs-wired')) return;
+  form.setAttribute('data-pfs-wired', '1');
+  var msg = form.querySelector('.pfs-footer__msg');
+  var button = form.querySelector('button');
+  var reasons = {
+    invalid: "that doesn't look like an email address",
+    undeliverable: "that address's domain can't receive email",
+    failed: 'the confirmation email could not be sent, try again later',
+  };
+  function say(text, state) {
+    if (!msg) return;
+    msg.textContent = text;
+    msg.setAttribute('data-state', state);
+  }
+  form.addEventListener('submit', function (event) {
+    if (typeof fetch !== 'function') return; // let the plain POST go
+    event.preventDefault();
+    var data = new FormData(form);
+    var email = String(data.get('email') || '').trim();
+    // The honeypot: a bot that fills it gets the normal answer and nothing is sent.
+    if (data.get('website')) return say('Email confirmation sent. Check your inbox.', 'ok');
+    if (button) button.disabled = true;
+    say('Sending…', 'busy');
+    fetch(new URL('/api/subscribe', form.action).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: email, site: data.get('site') }),
+    })
+      .then(function (res) {
+        return res
+          .json()
+          .catch(function () {
+            return {};
+          })
+          .then(function (body) {
+            if (res.ok && body.ok) {
+              say('Email confirmation sent to ' + email + '. Check your inbox.', 'ok');
+              form.reset();
+            } else {
+              say('Failed: ' + (body.error || reasons[body.status] || 'pit.world answered ' + res.status), 'error');
+            }
+          });
+      })
+      .catch(function (err) {
+        say('Failed: could not reach pit.world (' + ((err && err.message) || err) + ')', 'error');
+      })
+      .then(function () {
+        if (button) button.disabled = false;
+      });
+  });
+})(document.currentScript.parentNode)</script></form><a class="pfs-footer__sublink" href="https://pit.world/subscribe?site=https://tronbrowser.dev/">Newsletter</a></div><div class="pfs-footer__badges"><a class="pfs-footer__badge pfs-footer__badge--site" href="https://built.indie.pit.world/for?site=https://tronbrowser.dev/"><img src="https://logicsrc.com/openicon/set/hq/svg/built-indie.svg" alt="Find this site on built.indie" width="32" height="32" loading="lazy"></a><a class="pfs-footer__badge pfs-footer__badge--site" href="https://pwamart.com/for?site=https://tronbrowser.dev/"><img src="https://logicsrc.com/openicon/set/hq/svg/pwamart.svg" alt="Find this site on PwaMart" width="32" height="32" loading="lazy"></a></div><p class="pfs-footer__copy"><a href="tel:+18885264640">Phone: +1-888-526-4640</a></p><p class="pfs-footer__copy">&copy; 2026 <a class="pfs-footer__brand" href="https://profullstack.com/" title="Profullstack, Inc."><img src="https://profullstack.com/assets/logo.svg" alt="" width="20" height="11" loading="lazy"></a> <a href="https://profullstack.com/">Profullstack, Inc.</a> <span class="pfs-footer__tagline">&middot; MIT License</span></p></div></footer></div>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@profullstack/footer@latest/src/embed.js"></script>
+</body>
+</html>

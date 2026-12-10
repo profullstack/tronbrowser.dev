@@ -99,6 +99,10 @@ Usage:
   tron browser status   Show managed-session status (--json for machine output)
   tron browser tabs     List tabs in the managed session (--json)
   tron browser close    Close the managed session
+  tron agent            A browser for AI agents: goto, snapshot -i, click @e3,
+                        find, wait, network, record, batch, mcp, dashboard...
+                        ('tron agent help' lists every command; most also work
+                         without 'agent', e.g. tron goto example.com)
   tron snapshot         Structured, ref-tagged page snapshot (--json)
   tron click <ref>      Click a snapshot ref, e.g. @e3
   tron fill <ref> <val> Fill an input by ref, e.g. tron fill @e4 "hi@x.com"
@@ -216,7 +220,26 @@ run_automation() {
   exec env TRON_SESSION_BIN="$(session_bin)" node "$ENTRY" "$@"
 }
 
+# The agent engine (packages/tron-agent), when this build has it.
+agent_entry() {
+  _ld="$(dirname "$(readlink -f "$CURRENT" 2>/dev/null || echo "$CURRENT")")"
+  echo "$_ld/agent/bin.js"
+}
+run_agent() {
+  command -v node >/dev/null 2>&1 || { echo "tron agent needs Node.js (>=22) on PATH." >&2; exit 1; }
+  exec env TRON_SESSION_BIN="$(session_bin)" node "$(agent_entry)" "$@"
+}
+
 case "${1:-}" in
+  agent)
+    # Browser automation for AI agents: snapshots, refs, network, MCP.
+    shift
+    [ -f "$(agent_entry)" ] || { echo "This TronBrowser build lacks the agent engine. Run: tron upgrade" >&2; exit 1; }
+    run_agent "$@" ;;
+  goto|back|forward|reload|pushstate|read|get|is|eval|find|wait|dblclick|hover|focus|check|uncheck|drag|scroll|scrollintoview|tap|keyboard|keydown|keyup|mouse|clipboard|highlight|tab|tabs|frame|dialog|set|cookies|storage|state|auth|network|console|errors|vitals|a11y|react|webmcp|locator|diff|compare|record|profiler|heap|download|batch|connect|disconnect|confirm|deny|sessions|dashboard|initscript|status|close|c0mpute)
+    # The same commands without typing "agent".
+    [ -f "$(agent_entry)" ] || { echo "This TronBrowser build lacks the agent engine. Run: tron upgrade" >&2; exit 1; }
+    run_agent "$@" ;;
   open)
     shift
     [ "$#" -gt 0 ] || { echo "usage: tron open <url>" >&2; exit 2; }
@@ -237,7 +260,9 @@ case "${1:-}" in
     [ -x "$SESSION" ] || { echo "This TronBrowser build has no managed-session support (missing tron-session). Run: tron upgrade" >&2; exit 1; }
     exec "$SESSION" browser "$@" ;;
   snapshot|click|fill|type|upload|select|press|extract|screenshot|pdf|trace|replay)
-    # CDP automation on the managed session's current page (PRD M3.2/M3.3/M3.7).
+    # The agent engine runs these now; extract stays with the older runtime, as
+    # does everything in a build that predates the engine.
+    [ "$1" != extract ] && [ -f "$(agent_entry)" ] && run_agent "$@"
     run_automation "$@" ;;
   analyze)
     # AI-assisted unknown-interface analysis / form fill (PRD M3.5). Runs via
