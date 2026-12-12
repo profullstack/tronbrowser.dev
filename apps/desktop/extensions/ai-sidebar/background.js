@@ -583,9 +583,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // --- Scallion (c0mpute network) -----------------------------------------
 // Off by default and fail closed. The helper decides whether routing is even
-// allowed (doctor ready:true AND a loopback `socks` it can connect to); today it
-// never is, so 'scallion-set' on returns the doctor's blockers. When it is, the
-// proxy goes on exactly like Tor's (SOCKS5 + WebRTC guard), traffic is verified,
+// allowed: it starts c0mpute's experimental Scallion SOCKS client and clears
+// routing only once a three-hop circuit opens through it (or the doctor says
+// ready:true with a loopback `socks`); otherwise 'scallion-set' on returns the
+// reason. When it is cleared, the proxy goes on exactly like Tor's (SOCKS5 + WebRTC guard), traffic is verified,
 // and any failure reverts to normal browsing. Exclusive with Tor and the pit.
 // Experimental and unreviewed; not anonymity. See docs/scallion.md.
 async function scallionStatusViaHelper() {
@@ -685,7 +686,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
       let started;
       try {
-        started = await helperJson('/scallion/start', 'POST', 45000);
+        started = await helperJson('/scallion/start', 'POST', 100000);
       } catch (_) {
         started = { error: 'unreachable' };
       }

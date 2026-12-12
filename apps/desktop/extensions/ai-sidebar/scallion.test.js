@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseLoopbackSocks, scallionProxyConfig, scallionView } from './scallion.js';
+import { parseLoopbackSocks, scallionErrorText, scallionProxyConfig, scallionView } from './scallion.js';
 
 // What `c0mpute scallion doctor --mode native --json` prints today.
 const DOCTOR_TODAY = {
@@ -84,6 +84,31 @@ describe('scallionView', () => {
     expect(scallionView(ready, true).detail).toContain('not anonymity');
   });
 
+  it('experimental client available: toggle enabled, off, caveats listed', () => {
+    const v = scallionView(installed({ client: { available: true, running: false, socks: null } }));
+    expect(v.state).toBe('experimental');
+    expect(v.title).toBe('Installed (c0mpute v0.3.130). Experimental Scallion client available');
+    expect(v.canToggle).toBe(true);
+    expect(v.on).toBe(false);
+    expect(v.blockers).toEqual(DOCTOR_TODAY.blockers);
+    expect(v.detail).toContain('NOT going through Scallion');
+    expect(v.detail).toContain('not anonymity');
+  });
+
+  it('on through the experimental client says so', () => {
+    const st = installed({ ready: true, experimental: true, routing: true, socks: '127.0.0.1:9111',
+      client: { available: true, running: true, socks: '127.0.0.1:9111' } });
+    const v = scallionView(st, true);
+    expect(v.state).toBe('on');
+    expect(v.title).toBe('On: routed through Scallion (experimental client)');
+  });
+
+  it('turns refusal codes into sentences', () => {
+    expect(scallionErrorText('no-path')).toContain('no working three-hop path');
+    expect(scallionErrorText('weird-thing')).toContain('weird-thing');
+    expect(scallionErrorText('')).toBe('');
+  });
+
   it('covers a missing or stale helper', () => {
     expect(scallionView({ error: 'unreachable' }).state).toBe('unreachable');
     expect(scallionView(undefined).state).toBe('unreachable');
@@ -91,7 +116,8 @@ describe('scallionView', () => {
   });
 
   it('never promises anonymity', () => {
-    const states = [installed(), installed({ ready: true, socks: '127.0.0.1:1' }),
+    const states = [installed(), installed({ client: { available: true } }),
+      installed({ ready: true, socks: '127.0.0.1:1' }),
       installed({ ready: true, socks: '127.0.0.1:1', routing: true })];
     for (const s of states) {
       const text = Object.values(scallionView(s, true)).join(' ');

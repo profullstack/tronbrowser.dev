@@ -2,7 +2,7 @@ import { PROVIDERS, chatStream, effectiveConfig, DEFAULT_PROVIDER } from './prov
 import { renderMarkdown } from './markdown.js';
 import { storageGet } from './net.js';
 import { PIT_SOCKS_PORT } from './pit-proxy.js';
-import { scallionView } from './scallion.js';
+import { scallionErrorText, scallionView } from './scallion.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -374,9 +374,10 @@ async function togglePit() {
 pitBtn.addEventListener('click', togglePit);
 
 // --- Scallion toggle -----------------------------------------------------
-// c0mpute's relay network. Off by default and only switchable when the helper
-// says the Scallion client is actually ready (it is not, today); otherwise a
-// click shows the plain status. Install and details live in Settings.
+// c0mpute's relay network. Off by default; switchable when the c0mpute CLI has
+// the experimental Scallion client (or the doctor says ready). Switching on
+// starts the client and routes only once a circuit opens; otherwise a click
+// shows the plain status. Install and details live in Settings.
 const scallionBtn = el('scallion');
 function escHtml(s) {
   const d = document.createElement('div');
@@ -407,11 +408,6 @@ async function refreshScallionState() {
   setScallionButton(await scallionState());
 }
 
-const SCALLION_ERRORS = {
-  'tor-on': 'Turn 🧅 Tor off first: Tor and Scallion each take over the whole proxy.',
-  'verify-failed': 'Traffic did not get through the Scallion client, so TronBrowser switched back to normal browsing.',
-  'socks-unreachable': 'The doctor named a Scallion SOCKS client, but nothing answers on it.',
-};
 
 async function toggleScallion() {
   const view = await scallionState();
@@ -420,14 +416,14 @@ async function toggleScallion() {
   const turningOn = !view.on;
   scallionBtn.classList.add('busy');
   scallionBtn.disabled = true;
-  if (turningOn) showNetStatus('', 'Checking the Scallion client…');
+  if (turningOn) showNetStatus('', 'Starting the experimental Scallion client and building a three-hop circuit (up to a minute)…');
   try {
     const res = await chrome.runtime.sendMessage({ type: 'scallion-set', on: turningOn });
     const after = await scallionState();
     setScallionButton(after);
     if (!turningOn) hideNetStatus();
     else if (res && res.enabled) showScallionView(after);
-    else showScallionView(after, SCALLION_ERRORS[res && res.error] ? `${escHtml(SCALLION_ERRORS[res.error])} ` : '');
+    else showScallionView(after, res && res.error ? `${escHtml(scallionErrorText(res.error))} ` : '');
   } catch (e) {
     showNetStatus('warn', 'Could not toggle Scallion: ' + escHtml((e && e.message) || e));
   } finally {

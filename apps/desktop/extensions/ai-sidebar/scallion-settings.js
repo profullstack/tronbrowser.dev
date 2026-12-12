@@ -1,14 +1,9 @@
 // Settings page: the Scallion (c0mpute network) section. Everything goes
 // through the background, which talks to the launcher's helper. See scallion.js
 // for the states and docs/scallion.md for the contract.
-import { SCALLION_INSTALL_COMMAND, scallionView } from './scallion.js';
+import { SCALLION_INSTALL_COMMAND, scallionErrorText, scallionView } from './scallion.js';
 
 const el = (id) => document.getElementById(id);
-const ERRORS = {
-  'tor-on': 'Turn 🧅 Tor off first: Tor and Scallion each take over the whole proxy.',
-  'verify-failed': 'Traffic did not get through the Scallion client, so TronBrowser switched back to normal browsing.',
-  'socks-unreachable': 'The doctor named a Scallion SOCKS client, but nothing answers on it.',
-};
 
 function render(res, note = '') {
   const status = res && res.status;
@@ -72,7 +67,7 @@ el('sclToggle').addEventListener('change', async (e) => {
   e.target.disabled = true;
   try {
     const res = await chrome.runtime.sendMessage({ type: 'scallion-set', on });
-    await refresh(res && !res.enabled && on ? ERRORS[res.error] || '' : '');
+    await refresh(res && !res.enabled && on ? scallionErrorText(res.error) : '');
   } catch (err) {
     await refresh(`Could not switch Scallion: ${(err && err.message) || err}.`);
   }

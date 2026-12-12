@@ -1,12 +1,14 @@
 // Scallion (c0mpute network): what the Scallion setting shows and installs.
 //
-// Scallion is c0mpute's onion-style relay network. Its client cannot carry
-// browser traffic yet: `c0mpute scallion doctor` says ready:false and there is
-// no local SOCKS client. So the setting is off by default and fails closed: the
-// launcher's helper (tron-tor-helper, /scallion/*) clears routing only when the
-// doctor says ready:true AND names a loopback `socks` endpoint, and the
-// extension then routes through it the way the Tor toggle does (chrome.proxy
-// SOCKS5 + the WebRTC guard), verifies, and reverts on failure.
+// Scallion is c0mpute's onion-style relay network. `c0mpute scallion doctor`
+// still says ready:false (no independent review), but the CLI ships an
+// EXPERIMENTAL loopback SOCKS5 client (`c0mpute scallion start`). The setting
+// is off by default and fails closed: when switched on, the launcher's helper
+// (tron-tor-helper, /scallion/*) starts that client and clears routing only
+// after a real three-hop circuit opens through it (or, later, when the doctor
+// says ready:true and names a loopback `socks`). The extension then routes the
+// way the Tor toggle does (chrome.proxy SOCKS5 + the WebRTC guard), verifies,
+// and reverts on failure.
 // Experimental and unreviewed; never described as anonymity. Pure functions.
 // See docs/scallion.md.
 
@@ -41,6 +43,22 @@ export function scallionProxyConfig(socks) {
   };
 }
 
+/** What a refused 'scallion-set' means, for Settings and the sidebar. */
+export const SCALLION_ERRORS = {
+  'tor-on': 'Turn 🧅 Tor off first: Tor and Scallion each take over the whole proxy.',
+  'verify-failed': 'Traffic did not get through the Scallion client, so TronBrowser switched back to normal browsing.',
+  'socks-unreachable': 'The doctor named a Scallion SOCKS client, but nothing answers on it.',
+  'no-path': 'The Scallion client started but found no working three-hop path (few relays carry traffic yet), so TronBrowser stayed on normal browsing. Try again in a minute.',
+  'client-exited': 'The c0mpute Scallion client exited right after starting; see ~/.tronbrowser/tor/scallion-client.log. TronBrowser stayed on normal browsing.',
+  'port-in-use': 'Something else is already listening on the Scallion client port (127.0.0.1:9111). TronBrowser stayed on normal browsing.',
+};
+
+/** The sentence for a refusal: known errors in words, else the raw code. */
+export function scallionErrorText(error) {
+  if (!error) return '';
+  return SCALLION_ERRORS[error] || `Scallion did not start (${error}); TronBrowser stayed on normal browsing.`;
+}
+
 function blockersOf(status) {
   const list = status && status.doctor && Array.isArray(status.doctor.blockers) ? status.doctor.blockers : [];
   return list.filter((b) => typeof b === 'string');
@@ -50,7 +68,7 @@ function blockersOf(status) {
  * What the UI says for a helper status + the extension's own routing flag.
  * Returns { state, title, detail, blockers, canInstall, canToggle, on }.
  * state: 'unreachable' | 'stale' | 'not-installed' | 'installing' | 'unknown'
- *      | 'not-ready' | 'ready' | 'on'
+ *      | 'not-ready' | 'experimental' | 'ready' | 'on'
  */
 export function scallionView(status, enabled = false) {
   const base = { blockers: [], canInstall: false, canToggle: false, on: false, detail: '' };
@@ -72,12 +90,18 @@ export function scallionView(status, enabled = false) {
   }
   const version = status.version ? `c0mpute v${status.version}` : 'c0mpute';
   if (enabled && status.routing && status.ready) {
-    return { ...base, state: 'on', on: true, canToggle: true, title: 'On: routed through Scallion',
-      detail: `TronBrowser traffic goes through the Scallion SOCKS client at ${status.socks}. Scallion is experimental and unreviewed; this is not anonymity.` };
+    return { ...base, state: 'on', on: true, canToggle: true,
+      title: status.experimental ? 'On: routed through Scallion (experimental client)' : 'On: routed through Scallion',
+      detail: `TronBrowser traffic goes through the Scallion SOCKS client at ${status.socks}, over a three-hop circuit of c0mpute relays. Scallion is experimental and unreviewed; this is not anonymity.` };
   }
   if (!status.doctor) {
     return { ...base, state: 'unknown', title: `Installed (${version})`,
       detail: `Its Scallion doctor did not answer${status.error ? ` (${status.error})` : ''}; this CLI may predate Scallion. TronBrowser traffic is NOT going through Scallion.` };
+  }
+  if (!status.ready && status.client && status.client.available) {
+    return { ...base, state: 'experimental', canToggle: true, blockers: blockersOf(status),
+      title: `Installed (${version}). Experimental Scallion client available`,
+      detail: 'Switching on starts c0mpute\'s experimental Scallion SOCKS client on 127.0.0.1 and routes TronBrowser through a three-hop circuit, only once one actually opens. Unreviewed; this is not anonymity (the doctor\'s caveats are listed). Off: TronBrowser traffic is NOT going through Scallion.' };
   }
   if (!status.ready) {
     const blockers = blockersOf(status);

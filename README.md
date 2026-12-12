@@ -39,10 +39,11 @@ tron version
 > instead. Details: [`docs/moshpit-pit-toggle.md`](docs/moshpit-pit-toggle.md).
 
 > **🌱 Scallion** (Settings, and a sidebar button) is c0mpute's onion-style relay
-> network. It is **off by default, experimental and unreviewed**, and today it
-> cannot carry TronBrowser's traffic: the setting shows the c0mpute CLI's own
-> readiness check and its blockers, and only routes once that check passes and a
-> local Scallion SOCKS client is running. Details: [`docs/scallion.md`](docs/scallion.md).
+> network. It is **off by default, experimental and unreviewed, and not
+> anonymity**. Switching it on starts the c0mpute CLI's experimental loopback
+> SOCKS client and routes TronBrowser through it only once a real three-hop
+> circuit opens (verified, reverted on failure); the c0mpute doctor's caveats
+> stay listed. Details: [`docs/scallion.md`](docs/scallion.md).
 >
 > **`ghcr.io/profullstack/tron-headless`** is a headless Tron engine image with
 > CDP on port 9222, used by c0mpute browser nodes. Details:
