@@ -4,8 +4,8 @@ $toolsDir = "$(Split-Path -parent $MyInvocation.MyCommand.Definition)"
 $packageArgs = @{
   packageName    = 'tronbrowser'
   unzipLocation  = $toolsDir
-  url64bit       = 'https://github.com/profullstack/tronbrowser.dev/releases/download/v3.25.0/tronbrowser-win-x64.zip'
-  checksum64     = '987666e7d85df463abfbfa10218eec8199fde55c42c3e8fa11c121e78e4431dd'
+  url64bit       = 'https://github.com/profullstack/tronbrowser.dev/releases/download/v3.26.0/tronbrowser-win-x64.zip'
+  checksum64     = 'ad18ef896c4724f4e19dd151b44c9728172bf2983a2790adf15b24f3b746c776'
   checksumType64 = 'sha256'
 }
 Install-ChocolateyZipPackage @packageArgs
