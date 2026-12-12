@@ -1,6 +1,6 @@
 # Scallion (c0mpute network)
 
-**Status:** setting shipped, routing fails closed (helper 3.5.0)
+**Status:** routes through c0mpute's experimental Scallion client when switched on; fails closed (helper 3.6.0)
 **Owner:** desktop (`apps/desktop`)
 **Scope:** an honest switch for c0mpute's relay network. **Experimental, unreviewed, not anonymity.**
 
@@ -15,23 +15,34 @@ libp2p network. It is not Tor and has none of Tor's review history.
 
 ## What TronBrowser does with it today
 
-Nothing reaches the network. Today's c0mpute CLI says so itself:
+c0mpute's doctor still says the client is not production ready, and it will
+keep saying so until an independent review:
 
 ```
 $ c0mpute scallion doctor --mode native --json
 {"mode":"native","ready":false,"blockers":[...],"built_experimental":[...],"production_ready":false}
 ```
 
-and there is no local Scallion SOCKS client yet. So TronBrowser's Scallion
-setting is **off by default** and **fails closed**:
+But the CLI ships an **experimental loopback SOCKS5 client**,
+`c0mpute scallion start` (three-hop circuits, names resolved at the exit, no
+direct fallback). Since helper 3.6.0 TronBrowser uses it when you switch
+Scallion on. The setting is still **off by default** and **fails closed**:
 
 | State | What Settings and the sidebar say | Toggle |
 | --- | --- | --- |
 | c0mpute CLI not found | "Not installed", with an **Install** button | disabled |
-| Installed, doctor not ready (today) | "Installed (c0mpute vX). Scallion client not ready: *blockers*. TronBrowser traffic is NOT going through Scallion." | disabled |
-| Doctor ready but no `socks` field | "Scallion client not ready: the doctor reports ready but no local Scallion SOCKS client is running." | disabled |
-| Doctor ready + loopback `socks` that accepts connections | "Scallion client ready". Off until switched on. | enabled |
-| Switched on, verified | "On: routed through Scallion" | enabled |
+| Installed, CLI too old for `scallion start`, doctor not ready | "Scallion client not ready: *blockers*. TronBrowser traffic is NOT going through Scallion." | disabled |
+| Installed, CLI has `scallion start` (today) | "Experimental Scallion client available", the doctor's caveats listed. Off until switched on. | enabled |
+| Switched on, circuit opened and verified | "On: routed through Scallion (experimental client)" | enabled |
+| Switched on, no three-hop path | "found no working three-hop path ... stayed on normal browsing" | enabled |
+| Doctor ready + loopback `socks` that accepts connections (future) | "Scallion client ready". Off until switched on. | enabled |
+
+A path needs at least three relays that **carry** traffic
+(`c0mpute scallion carry on`), on three different networks (no two in one
+IPv4 /16 or declared family), one of them an exit for port 443. The
+Profullstack fleet carries (2026-12-12: dev2 and seed.vienna as exits,
+inference.vienna and one residential guard/middle), so a path exists; with
+fewer carriers the switch refuses with `no-path`.
 
 Where it lives:
 
@@ -77,18 +88,27 @@ failed install, not half a script), runs it with no stdin and in a new session
 (no terminal, so it asks nothing and any `sudo` fails fast), and keeps the last
 40 lines of output. Not offered on Windows.
 
-**Start** (`POST /scallion/start`) is allowed only when **all** of these hold:
+**Start** (`POST /scallion/start`) clears routing in one of two ways:
 
-1. the CLI is installed and `c0mpute scallion doctor --mode native --json` parses;
-2. the doctor says `"ready": true`;
-3. the doctor JSON carries `"socks": "127.0.0.1:PORT"` (also `localhost:PORT` or
-   `[::1]:PORT`; any non-loopback host is ignored, since pointing a browser at a
-   remote proxy is not this setting's job);
-4. something accepts a TCP connection on that port.
+1. **Doctor ready** (future): `c0mpute scallion doctor --mode native --json`
+   says `"ready": true` and carries `"socks": "127.0.0.1:PORT"` (also
+   `localhost:PORT` or `[::1]:PORT`; any non-loopback host is ignored) and
+   something accepts a TCP connection there.
+2. **Experimental client** (today): the CLI answers `scallion start --help`.
+   The helper runs `c0mpute scallion start --bind 127.0.0.1 --port 9111`
+   (`TRON_SCALLION_SOCKS_PORT`) in its own session, logging to
+   `~/.tronbrowser/tor/scallion-client.log`, and sends a real SOCKS5 CONNECT by
+   name to `my.ip.pit.world:443` through it, retrying for up to 75 s
+   (`TRON_SCALLION_START_BUDGET`) while the client learns the relay directory.
+   Reply 0 means a three-hop circuit opened and the exit reached the host: only
+   then is routing cleared. The response carries the client's relay counts
+   (`relays_known`, `relays_carrying`, `exits_known`).
 
 Otherwise it refuses with the reason (`not-installed`, `doctor-unavailable: …`,
-`not-ready`, `no-socks`, `socks-unreachable`) and the doctor's `blockers`. The
-helper never starts a Scallion client itself.
+`not-ready`, `no-socks`, `socks-unreachable`, `no-path`, `client-exited`,
+`port-in-use`) and the doctor's `blockers`, and kills any client it started.
+`POST /scallion/stop`, helper shutdown and a refused start all stop the client.
+`GET /scallion/status` never starts one.
 
 ## Routing in the extension
 
@@ -112,7 +132,10 @@ routing cleared and the doctor still says ready.
 
 ## The contract for the c0mpute side
 
-A future c0mpute Scallion client turns this on without a TronBrowser release by:
+`c0mpute scallion start [--bind 127.0.0.1] [--port N]` is the experimental
+client the helper runs today; `c0mpute scallion status --json` gives its
+`socks_client` counters. A production-ready client can also turn this on
+without a TronBrowser release by:
 
 1. running a local SOCKS5 server (CONNECT, domain names resolved by the client
    inside Scallion) on a loopback port, and
@@ -124,8 +147,9 @@ JSON object from stdout (then stderr).
 
 ## What this is NOT
 
-- **Not anonymity.** Scallion has had no independent security review and no
-  multi-host, leak or adversarial testing. Never rely on it for safety. For
+- **Not anonymity.** Scallion has had no independent security review, and its
+  multi-host and leak tests ran only on one operator's hosts; today every exit
+  is run by Profullstack. Never rely on it for safety. For
   that, use [Tor Browser](https://www.torproject.org/).
 - **Not a relay.** TronBrowser only ever acts as a client here; installing the
   CLI with these flags starts no worker and carries nobody else's traffic.

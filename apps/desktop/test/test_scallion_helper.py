@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import socket
 import stat
+import sys
 import tempfile
 import textwrap
 import threading
@@ -47,6 +48,52 @@ def fake_c0mpute(directory, doctor, exit_code=2):
         exit 64
         """ % (doc, exit_code)))
     return binary
+
+
+FAKE_SOCKS = r"""
+import socket, sys
+reply = int(sys.argv[2])
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", int(sys.argv[1])))
+srv.listen(8)
+while True:
+    c, _ = srv.accept()
+    try:
+        c.recv(3); c.sendall(b"\x05\x00")
+        c.recv(262); c.sendall(bytes([5, reply, 0, 1, 0, 0, 0, 0, 0, 0]))
+    except OSError:
+        pass
+    c.close()
+"""
+
+
+def fake_c0mpute_with_client(directory, socks_reply):
+    """A c0mpute CLI whose doctor says not ready but which has the experimental
+    `scallion start`: a tiny SOCKS5 server answering every CONNECT with
+    `socks_reply` (0 = circuit opened)."""
+    (directory / "socks.py").write_text(FAKE_SOCKS)
+    doc = directory / "doctor.json"
+    doc.write_text(json.dumps(NOT_READY))
+    binary = directory / "c0mpute"
+    write_exec(binary, textwrap.dedent("""\
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then echo "c0mpute 0.3.192"; exit 0; fi
+        if [ "$1 $2" = "scallion doctor" ]; then cat "%s"; exit 2; fi
+        if [ "$1 $2 $3" = "scallion start --help" ]; then echo "Usage: c0mpute scallion start --port <PORT>"; exit 0; fi
+        if [ "$1 $2 $3" = "scallion status --json" ]; then
+          echo '{"socks_client":{"relays_known":5,"relays_carrying":3,"exits_known":1,"socks":{"circuits_built":1}}}'; exit 0
+        fi
+        if [ "$1 $2" = "scallion start" ]; then exec "%s" -I "%s" "$6" %d; fi
+        exit 64
+        """ % (doc, sys.executable, directory / "socks.py", socks_reply)))
+    return binary
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 @unittest.skipIf(os.name == "nt", "the fake c0mpute CLI is a POSIX shell script")
@@ -136,6 +183,46 @@ class ScallionHelperTests(unittest.TestCase):
         self.assertTrue(self.h["scallion_status"]()["routing"])
         self.h["stop_scallion"]()
         self.assertFalse(self.h["scallion_status"]()["routing"])
+
+    def experimental(self, reply):
+        self.env(TRON_C0MPUTE_BIN=str(fake_c0mpute_with_client(self.tmp, reply)))
+        g = self.h["start_scallion"].__globals__
+        g["SCALLION_SOCKS_PORT"] = free_port()
+        g["SCALLION_START_BUDGET"] = 6
+        g["DATA_DIR"] = str(self.tmp / "data")
+        self.addCleanup(self.h["stop_scallion"])
+        return g["SCALLION_SOCKS_PORT"]
+
+    def test_experimental_client_is_offered_but_not_started_by_status(self):
+        port = self.experimental(0)
+        st = self.h["scallion_status"]()
+        self.assertTrue(st["client"]["available"])
+        self.assertFalse(st["client"]["running"])
+        self.assertFalse(st["ready"])
+        self.assertFalse(self.h["_socks_accepts"]("127.0.0.1", port))
+
+    def test_experimental_client_routes_once_a_circuit_opens_and_stop_kills_it(self):
+        port = self.experimental(0)
+        ok, st = self.h["start_scallion"]()
+        self.assertTrue(ok, st.get("error"))
+        self.assertEqual((st["host"], st["port"]), ("127.0.0.1", port))
+        self.assertTrue(st["ready"] and st["routing"] and st["experimental"])
+        self.assertEqual(st["socks"], "127.0.0.1:%d" % port)
+        self.assertEqual(st["counts"]["relays_carrying"], 3)
+        self.assertTrue(self.h["scallion_status"]()["client"]["running"])
+        self.h["stop_scallion"]()
+        st = self.h["scallion_status"]()
+        self.assertFalse(st["routing"] or st["ready"] or st["client"]["running"])
+        self.assertFalse(self.h["_socks_accepts"]("127.0.0.1", port))
+
+    def test_experimental_client_without_a_path_refuses_and_is_killed(self):
+        port = self.experimental(1)
+        ok, st = self.h["start_scallion"]()
+        self.assertFalse(ok)
+        self.assertEqual(st["error"], "no-path")
+        self.assertFalse(st["routing"])
+        self.assertFalse(self.h["scallion_status"]()["client"]["running"])
+        self.assertFalse(self.h["_socks_accepts"]("127.0.0.1", port))
 
     def test_install_runs_the_cli_only_installer_without_a_terminal(self):
         record = self.tmp / "args.txt"

@@ -21,9 +21,11 @@ Endpoints (POST/GET on 127.0.0.1):
   /pit/status  {"running": bool, "port": int, "doh": url, "trust": {…}}
   /scallion/status   GET: c0mpute CLI + `scallion doctor` state (see docs/scallion.md)
   /scallion/install  install the c0mpute CLI only, on an explicit click
-  /scallion/start    clear routing ONLY if the doctor is ready and names a
-                     loopback SOCKS endpoint; otherwise 409 with the blockers
-  /scallion/stop     → {"stopped": true}
+  /scallion/start    clear routing when the doctor is ready and names a loopback
+                     SOCKS endpoint, or (opt-in, experimental) after starting
+                     `c0mpute scallion start` and opening a real three-hop
+                     circuit through it; otherwise 409 with the reason
+  /scallion/stop     stop routing and the client we started → {"stopped": true}
 
 Single-instance: binds a fixed loopback port; a second copy exits cleanly when
 the port is taken, so the launcher can fire-and-forget it every launch.
@@ -60,7 +62,7 @@ BUNDLED_DIR = os.environ.get("TRON_TOR_BIN_DIR", "")
 PIDFILE = os.environ.get("TRON_TOR_PIDFILE", "")
 # Bumped whenever the helper protocol/behaviour changes; the launcher kills a
 # stale helper so the current version always runs.
-HELPER_VERSION = "3.5.0"
+HELPER_VERSION = "3.6.0"
 _lock = threading.Lock()
 _proc = None              # the running tor subprocess (or None)
 _ready = False            # True once tor reported Bootstrapped 100%
@@ -786,18 +788,20 @@ def pit_status():
 
 
 # --- Scallion (c0mpute network) ---------------------------------------------
-# Scallion is c0mpute's onion-style relay network. Its client cannot carry a
-# browser's traffic yet: `c0mpute scallion doctor --mode native --json` says
-# ready:false and lists the blockers, and there is no local SOCKS client. So this
-# section is deliberately honest and fails closed:
-#   - status: is the c0mpute CLI installed, what does its doctor say;
+# Scallion is c0mpute's onion-style relay network. `c0mpute scallion doctor
+# --mode native --json` still says ready:false (no independent review, no TUN
+# client), but current c0mpute ships an EXPERIMENTAL loopback SOCKS5 client,
+# `c0mpute scallion start`. This section is honest and fails closed:
+#   - status: is the c0mpute CLI installed, what does its doctor say, does it
+#     have the experimental client, is the one we started running;
 #   - install: the c0mpute CLI only (no worker service), on an explicit click;
-#   - start: refuses unless the doctor says ready:true AND names a loopback
-#     `socks` endpoint ("127.0.0.1:PORT", the contract a future c0mpute SOCKS
-#     client fills in) that actually accepts connections.
-# The helper never starts a Scallion client itself and never claims anonymity.
-# Routing (chrome.proxy) happens in the extension, the same path Tor uses.
-# See docs/scallion.md.
+#   - start: (a) the doctor says ready:true AND names a loopback `socks` that
+#     accepts connections, or else (b) the person switched Scallion on and the
+#     CLI has `scallion start`: run it on loopback and clear routing only once a
+#     SOCKS5 CONNECT through it to the check host succeeds (a real three-hop
+#     circuit with an exit). No path: kill it and refuse with the reason.
+# Never claims anonymity. Routing (chrome.proxy) happens in the extension, the
+# same path Tor uses. See docs/scallion.md.
 SCALLION_INSTALL_URL = os.environ.get("TRON_SCALLION_INSTALL_URL", "https://c0mpute.com/install.sh")
 # --minimal skips coinpay/infernet/transcode/tui/threatcrush; --no-start keeps
 # the installer from enabling and starting the c0mpute worker service (it is on
@@ -805,6 +809,13 @@ SCALLION_INSTALL_URL = os.environ.get("TRON_SCALLION_INSTALL_URL", "https://c0mp
 SCALLION_INSTALL_ARGS = ["--minimal", "--no-start", "--no-exec"]
 SCALLION_INSTALL_WAIT = 240        # seconds POST /scallion/install waits before answering "still running"
 SCALLION_DOCTOR_TIMEOUT = 30
+SCALLION_SOCKS_PORT = int(os.environ.get("TRON_SCALLION_SOCKS_PORT", "9111"))
+SCALLION_PROBE_HOST = os.environ.get("TRON_SCALLION_PROBE_HOST", "my.ip.pit.world")
+SCALLION_PROBE_PORT = int(os.environ.get("TRON_SCALLION_PROBE_PORT", "443"))
+SCALLION_START_BUDGET = float(os.environ.get("TRON_SCALLION_START_BUDGET", "75"))  # seconds to get a circuit
+_scallion_client = None            # the `c0mpute scallion start` Popen we own, or None
+_scallion_client_log = None
+_scallion_caps = {}                # (binary path, mtime) -> has `scallion start`
 _scallion_lock = threading.Lock()
 _scallion_routing = None           # (host, port) the extension was cleared to route through, or None
 _scallion_install = {"running": False, "exitCode": None, "tail": [], "error": None}
@@ -913,6 +924,138 @@ def _socks_accepts(host, port):
         return False
 
 
+def scallion_has_client(binary):
+    """True when this CLI has the experimental `scallion start` SOCKS5 client."""
+    try:
+        key = (binary, os.stat(binary).st_mtime)
+    except OSError:
+        return False
+    if key not in _scallion_caps:
+        try:
+            res = subprocess.run([binary, "scallion", "start", "--help"], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, text=True, timeout=15, env=_c0mpute_env())
+            _scallion_caps[key] = res.returncode == 0 and "--port" in (res.stdout or "")
+        except (OSError, subprocess.TimeoutExpired):
+            _scallion_caps[key] = False
+    return _scallion_caps[key]
+
+
+def _client_alive():
+    return _scallion_client is not None and _scallion_client.poll() is None
+
+
+def scallion_client_counts(binary):
+    """Relay counts from `c0mpute scallion status --json` while our client runs."""
+    try:
+        res = subprocess.run([binary, "scallion", "status", "--json"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, timeout=15, env=_c0mpute_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    data = parse_doctor_output(res.stdout) or {}
+    sc = data.get("socks_client") if isinstance(data.get("socks_client"), dict) else {}
+    socks = sc.get("socks") if isinstance(sc.get("socks"), dict) else {}
+    out = {k: sc[k] for k in ("relays_known", "relays_carrying", "exits_known") if isinstance(sc.get(k), int)}
+    for k in ("circuits_built", "no_path", "circuit_failures"):
+        if isinstance(socks.get(k), int):
+            out[k] = socks[k]
+    return out
+
+
+def socks5_connect_probe(host, port, dest, dest_port, timeout=25):
+    """(ok, detail): a SOCKS5 CONNECT by name through host:port. Reply 0 means
+    the client built a circuit and the exit opened the stream."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as s:
+            s.settimeout(timeout)
+            s.sendall(b"\x05\x01\x00")
+            if s.recv(2) != b"\x05\x00":
+                return False, "socks-greeting-refused"
+            name = dest.encode("idna")
+            s.sendall(b"\x05\x01\x00\x03" + bytes([len(name)]) + name + dest_port.to_bytes(2, "big"))
+            reply = s.recv(4)
+            if len(reply) < 2 or reply[0] != 5:
+                return False, "socks-bad-reply"
+            if reply[1] != 0:
+                return False, "socks-reply-%d" % reply[1]
+            return True, None
+    except socket.timeout:
+        return False, "socks-timeout"
+    except OSError as exc:
+        return False, "socks-error: %s" % exc
+
+
+def _signal_client(proc, sig):
+    try:
+        if os.name != "nt":
+            os.killpg(proc.pid, sig)
+        elif sig == signal.SIGTERM:
+            proc.terminate()
+        else:
+            proc.kill()
+    except OSError:
+        pass
+
+
+def _stop_client():
+    global _scallion_client, _scallion_client_log
+    proc, _scallion_client = _scallion_client, None
+    if proc is not None and proc.poll() is None:
+        _signal_client(proc, signal.SIGTERM)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _signal_client(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
+        log("scallion: experimental client stopped")
+    if _scallion_client_log is not None:
+        try:
+            _scallion_client_log.close()
+        except OSError:
+            pass
+        _scallion_client_log = None
+
+
+def _start_client(binary):
+    """Run `c0mpute scallion start` on loopback and wait for a real circuit.
+    Returns (ok, reason, counts)."""
+    global _scallion_client, _scallion_client_log
+    _stop_client()
+    if _socks_accepts("127.0.0.1", SCALLION_SOCKS_PORT):
+        return False, "port-in-use", {}
+    logpath = os.path.join(DATA_DIR, "scallion-client.log")
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        _scallion_client_log = open(logpath, "ab")
+        kw = {"start_new_session": True} if os.name != "nt" else {}
+        _scallion_client = subprocess.Popen(
+            [binary, "scallion", "start", "--bind", "127.0.0.1", "--port", str(SCALLION_SOCKS_PORT)],
+            stdin=subprocess.DEVNULL, stdout=_scallion_client_log, stderr=subprocess.STDOUT,
+            env=_c0mpute_env(), **kw)
+    except OSError as exc:
+        _stop_client()
+        return False, "client-failed: %s" % exc, {}
+    log("scallion: started the experimental client on 127.0.0.1:%d (log %s)" % (SCALLION_SOCKS_PORT, logpath))
+    deadline = time.time() + SCALLION_START_BUDGET
+    last, seen = "socks-unreachable", None
+    while time.time() < deadline:
+        if not _client_alive():
+            last = "client-exited"
+            break
+        if _socks_accepts("127.0.0.1", SCALLION_SOCKS_PORT):
+            ok, detail = socks5_connect_probe("127.0.0.1", SCALLION_SOCKS_PORT, SCALLION_PROBE_HOST,
+                                              SCALLION_PROBE_PORT,
+                                              timeout=max(3, min(25, deadline - time.time())))
+            if ok:
+                return True, None, scallion_client_counts(binary)
+            last = "no-path"
+            if detail != seen:
+                seen = detail
+                log("scallion: no circuit through the client yet (%s), retrying" % detail)
+        time.sleep(1)
+    counts = scallion_client_counts(binary) if _client_alive() else {}
+    _stop_client()
+    return False, last, counts
+
+
 def scallion_status():
     binary = c0mpute_binary()
     with _scallion_install_lock:
@@ -922,7 +1065,8 @@ def scallion_status():
         routing = _scallion_routing
     st = {"installed": binary is not None, "path": binary, "version": None, "doctor": None,
           "ready": False, "socks": None, "routing": routing is not None, "error": None,
-          "install": install, "helper": HELPER_VERSION}
+          "install": install, "helper": HELPER_VERSION, "experimental": False,
+          "client": {"available": False, "running": False, "socks": None}}
     if not binary:
         return st
     st["version"] = c0mpute_version(binary)
@@ -932,6 +1076,12 @@ def scallion_status():
         socks = parse_loopback_socks(doc.get("socks"))
         st["socks"] = "%s:%d" % socks if socks else None
         st["ready"] = doc.get("ready") is True and socks is not None
+    running = _client_alive()
+    st["client"] = {"available": running or scallion_has_client(binary), "running": running,
+                    "socks": "127.0.0.1:%d" % SCALLION_SOCKS_PORT if running else None}
+    if not st["ready"] and running and routing is not None:
+        # Our own experimental client, cleared by a successful circuit probe.
+        st.update(ready=True, socks="127.0.0.1:%d" % SCALLION_SOCKS_PORT, experimental=True)
     return st
 
 
@@ -947,23 +1097,37 @@ def start_scallion():
     st = scallion_status()
     doc = st["doctor"]
     reason = None
+    counts = {}
     if not st["installed"]:
         reason = "not-installed"
+    elif doc is not None and doc.get("ready") is True and st["socks"] and not st["experimental"]:
+        host, port = parse_loopback_socks(st["socks"])
+        if not _socks_accepts(host, port):
+            reason = "socks-unreachable"
+    elif st["client"]["available"]:
+        # Opt-in experimental path: the person switched Scallion on.
+        with _scallion_lock:
+            ok, reason, counts = _start_client(st["path"])
+            if ok:
+                _scallion_routing = ("127.0.0.1", SCALLION_SOCKS_PORT)
+        if ok:
+            st = scallion_status()
+            st.update(started=True, routing=True, host="127.0.0.1", port=SCALLION_SOCKS_PORT,
+                      experimental=True, counts=counts)
+            log("scallion: experimental client has a circuit; cleared to route through 127.0.0.1:%d %s"
+                % (SCALLION_SOCKS_PORT, counts))
+            return True, st
     elif doc is None:
         reason = st["error"] or "doctor-failed"
     elif doc.get("ready") is not True:
         reason = "not-ready"
-    elif not st["socks"]:
-        reason = "no-socks"     # ready, but no local SOCKS client advertised
     else:
-        host, port = parse_loopback_socks(st["socks"])
-        if not _socks_accepts(host, port):
-            reason = "socks-unreachable"
+        reason = "no-socks"     # ready, but no local SOCKS client advertised
     if reason:
         with _scallion_lock:
             _scallion_routing = None
-        st.update(started=False, routing=False, error=reason, blockers=scallion_blockers(doc))
-        log("scallion: start refused (%s)" % reason)
+        st.update(started=False, routing=False, error=reason, blockers=scallion_blockers(doc), counts=counts)
+        log("scallion: start refused (%s) %s" % (reason, counts or ""))
         return False, st
     host, port = parse_loopback_socks(st["socks"])
     with _scallion_lock:
@@ -977,6 +1141,7 @@ def stop_scallion():
     global _scallion_routing
     with _scallion_lock:
         was, _scallion_routing = _scallion_routing, None
+        _stop_client()
     if was:
         log("scallion: routing stopped")
 
@@ -1141,6 +1306,7 @@ class Handler(BaseHTTPRequestHandler):
 def _shutdown(*_):
     stop_tor()
     stop_pit()
+    stop_scallion()
     _remove_pidfile()
     sys.exit(0)
 
@@ -1188,6 +1354,7 @@ def main():
     finally:
         stop_tor()
         stop_pit()
+        stop_scallion()
         _remove_pidfile()
 
 
