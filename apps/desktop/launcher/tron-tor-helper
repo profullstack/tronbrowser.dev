@@ -62,7 +62,7 @@ BUNDLED_DIR = os.environ.get("TRON_TOR_BIN_DIR", "")
 PIDFILE = os.environ.get("TRON_TOR_PIDFILE", "")
 # Bumped whenever the helper protocol/behaviour changes; the launcher kills a
 # stale helper so the current version always runs.
-HELPER_VERSION = "3.6.0"
+HELPER_VERSION = "3.6.1"
 _lock = threading.Lock()
 _proc = None              # the running tor subprocess (or None)
 _ready = False            # True once tor reported Bootstrapped 100%
@@ -988,7 +988,7 @@ def _signal_client(proc, sig):
     try:
         if os.name != "nt":
             os.killpg(proc.pid, sig)
-        elif sig == signal.SIGTERM:
+        elif sig in (signal.SIGINT, signal.SIGTERM):
             proc.terminate()
         else:
             proc.kill()
@@ -996,15 +996,50 @@ def _signal_client(proc, sig):
         pass
 
 
+def _pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _clear_stale_client_record(binary):
+    """`c0mpute scallion start` refuses while its record names a client, even a
+    dead one (a SIGTERM/SIGKILL'd client leaves it behind). Clear it with
+    `c0mpute scallion stop`, but only when the recorded pid is gone."""
+    try:
+        res = subprocess.run([binary, "scallion", "status", "--json"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, timeout=15, env=_c0mpute_env())
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    sc = (parse_doctor_output(res.stdout) or {}).get("socks_client")
+    if not isinstance(sc, dict) or not sc.get("running"):
+        return
+    pid = sc.get("pid")
+    if isinstance(pid, int) and pid > 0 and _pid_alive(pid):
+        return      # a live client the person runs themselves: leave it alone
+    try:
+        subprocess.run([binary, "scallion", "stop"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=15, env=_c0mpute_env())
+        log("scallion: cleared a stale client record (pid %s)" % pid)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def _stop_client():
     global _scallion_client, _scallion_client_log
     proc, _scallion_client = _scallion_client, None
     if proc is not None and proc.poll() is None:
-        _signal_client(proc, signal.SIGTERM)
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            _signal_client(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
+        # SIGINT is the client's clean stop (Ctrl-C): it removes its record.
+        # SIGTERM kills it at once and leaves the record behind.
+        for sig, wait in ((signal.SIGINT, 8), (signal.SIGTERM, 3), (getattr(signal, "SIGKILL", signal.SIGTERM), 3)):
+            _signal_client(proc, sig)
+            try:
+                proc.wait(timeout=wait)
+                break
+            except subprocess.TimeoutExpired:
+                continue
         log("scallion: experimental client stopped")
     if _scallion_client_log is not None:
         try:
@@ -1021,6 +1056,7 @@ def _start_client(binary):
     _stop_client()
     if _socks_accepts("127.0.0.1", SCALLION_SOCKS_PORT):
         return False, "port-in-use", {}
+    _clear_stale_client_record(binary)
     logpath = os.path.join(DATA_DIR, "scallion-client.log")
     try:
         os.makedirs(DATA_DIR, exist_ok=True)

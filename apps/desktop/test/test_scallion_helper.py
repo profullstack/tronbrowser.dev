@@ -224,6 +224,24 @@ class ScallionHelperTests(unittest.TestCase):
         self.assertFalse(self.h["scallion_status"]()["client"]["running"])
         self.assertFalse(self.h["_socks_accepts"]("127.0.0.1", port))
 
+    def test_a_stale_client_record_is_cleared_but_a_live_one_is_left_alone(self):
+        marker = self.tmp / "stopped"
+        for pid, cleared in ((999999, True), (os.getpid(), False)):
+            with self.subTest(pid=pid):
+                if marker.exists():
+                    marker.unlink()
+                binary = self.tmp / "c0mpute"
+                write_exec(binary, textwrap.dedent("""\
+                    #!/bin/sh
+                    if [ "$1 $2 $3" = "scallion status --json" ]; then
+                      echo '{"socks_client":{"running":true,"pid":%d}}'; exit 0
+                    fi
+                    if [ "$1 $2" = "scallion stop" ]; then touch "%s"; exit 0; fi
+                    exit 64
+                    """ % (pid, marker)))
+                self.h["_clear_stale_client_record"](str(binary))
+                self.assertEqual(marker.exists(), cleared)
+
     def test_install_runs_the_cli_only_installer_without_a_terminal(self):
         record = self.tmp / "args.txt"
         target = self.tmp / "home-bin" / "c0mpute"

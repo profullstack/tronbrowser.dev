@@ -37,7 +37,7 @@ def unused_port():
 
 
 def state(**overrides):
-    return dict(helper="tronbrowser-network", version="3.6.0", running=False,
+    return dict(helper="tronbrowser-network", version="3.6.1", running=False,
                 port=9081, pid=123, **overrides)
 
 
