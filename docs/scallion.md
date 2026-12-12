@@ -1,6 +1,6 @@
 # Scallion (c0mpute network)
 
-**Status:** routes through c0mpute's experimental Scallion client when switched on; fails closed (helper 3.6.0)
+**Status:** routes through c0mpute's experimental Scallion client when switched on; fails closed (helper 3.6.1)
 **Owner:** desktop (`apps/desktop`)
 **Scope:** an honest switch for c0mpute's relay network. **Experimental, unreviewed, not anonymity.**
 
@@ -40,9 +40,9 @@ Scallion on. The setting is still **off by default** and **fails closed**:
 A path needs at least three relays that **carry** traffic
 (`c0mpute scallion carry on`), on three different networks (no two in one
 IPv4 /16 or declared family), one of them an exit for port 443. The
-Profullstack fleet carries (2026-12-12: dev2 and seed.vienna as exits,
-inference.vienna and one residential guard/middle), so a path exists; with
-fewer carriers the switch refuses with `no-path`.
+Profullstack fleet carries, and every fleet node is an exit for 80/443
+(2026-12-12: nine nodes on five networks), so a path exists; with fewer
+carriers the switch refuses with `no-path`.
 
 Where it lives:
 
@@ -107,7 +107,11 @@ failed install, not half a script), runs it with no stdin and in a new session
 Otherwise it refuses with the reason (`not-installed`, `doctor-unavailable: …`,
 `not-ready`, `no-socks`, `socks-unreachable`, `no-path`, `client-exited`,
 `port-in-use`) and the doctor's `blockers`, and kills any client it started.
-`POST /scallion/stop`, helper shutdown and a refused start all stop the client.
+`POST /scallion/stop`, helper shutdown and a refused start all stop the client,
+with SIGINT first: it is the client's clean stop and removes its "running"
+record, while SIGTERM kills it at once and leaves that record behind, after
+which `scallion start` refuses ("already running"). Before starting, the helper
+clears such a stale record with `c0mpute scallion stop`, only if its pid is dead.
 `GET /scallion/status` never starts one.
 
 ## Routing in the extension
