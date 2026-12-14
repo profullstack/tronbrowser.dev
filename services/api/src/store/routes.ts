@@ -17,7 +17,7 @@ import {
   publisherSeal, savePublisherSeal, replaceSigningKeyCiphertext, extensionsOwnedBy,
   saveSignedCrx, latestSignedCrx,
 } from './db.js';
-import { validateManifest, slugify } from './manifest.js';
+import { validateManifest, slugify, versionPermissions } from './manifest.js';
 import {
   provisionPublisher, generateKeypair, publicUrlFor, scpCommand, artifactExists, SCP_TARGET,
 } from './fileshost.js';
@@ -101,8 +101,8 @@ async function listingView(ext: any, viewer?: User | null, detail = false) {
     version: ver ? {
       version: ver.version,
       manifestVersion: ver.manifest_version,
-      permissions: ver.permissions_json ? JSON.parse(ver.permissions_json) : [],
-      ...(detail ? { permissionNotes: explainPermissions(ver.permissions_json ? JSON.parse(ver.permissions_json) : []) } : {}),
+      permissions: versionPermissions(ver),
+      ...(detail ? { permissionNotes: explainPermissions(versionPermissions(ver)) } : {}),
       bundleUrl: ver.bundle_url,
       crxUrl: ver.crx_url,
       sizeBytes: ver.size_bytes,
@@ -409,7 +409,7 @@ store.post('/extensions/:id/rescan', async (c) => {
 
   try {
     const buf = await fetchArtifact(target);
-    const result = scanArtifact(buf, ver.permissions_json ? JSON.parse(ver.permissions_json) : []);
+    const result = scanArtifact(buf, versionPermissions(ver));
     await persistScan(ext.id, ver.id, result);
     return c.json({ ok: true, scan: result });
   } catch (e: any) {

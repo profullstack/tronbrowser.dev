@@ -21,7 +21,7 @@ export interface ManifestValidation {
   manifest?: ParsedManifest | undefined;
   /** Slug derived from the manifest name (url-safe). */
   slug?: string | undefined;
-  /** Union of `permissions` + `host_permissions` for display + scanning. */
+  /** Union of `permissions`, `host_permissions` and content-script matches, for display + scanning. */
   permissions: string[];
 }
 
@@ -44,6 +44,37 @@ export function slugify(name: string): string {
     .replace(/[\s_]+/g, '-')
     .replace(/-+/g, '-')
     .slice(0, 64) || 'extension';
+}
+
+/**
+ * Everything a manifest asks to reach: API permissions, host permissions, and
+ * the match patterns of its content scripts. Content scripts get access to the
+ * pages they match without any host_permissions entry, so leaving them out
+ * hides the broadest access an extension has (a password manager's autofill
+ * script on every site lists no host permission at all).
+ */
+export function requestedPermissions(m: any): string[] {
+  if (!m || typeof m !== 'object') return [];
+  const strings = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  const contentMatches = Array.isArray(m.content_scripts)
+    ? m.content_scripts.flatMap((cs: any) => strings(cs?.matches))
+    : [];
+  return [...new Set([...strings(m.permissions), ...strings(m.host_permissions), ...contentMatches])];
+}
+
+/**
+ * The permissions to show and scan for a stored version: what was recorded at
+ * ingest, plus anything the stored manifest requests, so versions ingested
+ * before content scripts were counted are still described fully.
+ */
+export function versionPermissions(ver: { permissions_json?: string | null; manifest_json?: string | null }): string[] {
+  const parse = (s: string | null | undefined): any => {
+    if (!s) return null;
+    try { return JSON.parse(s); } catch { return null; }
+  };
+  const stored = parse(ver.permissions_json);
+  return [...new Set([...(Array.isArray(stored) ? stored : []), ...requestedPermissions(parse(ver.manifest_json))])];
 }
 
 /** Parse + validate a manifest.json string or object against MV3 rules. */
@@ -98,13 +129,13 @@ export function validateManifest(input: string | unknown): ManifestValidation {
   }
 
   const perms = Array.isArray(m.permissions) ? m.permissions.filter((p: unknown) => typeof p === 'string') : [];
-  const hostPerms = Array.isArray(m.host_permissions) ? m.host_permissions.filter((p: unknown) => typeof p === 'string') : [];
+  const hostPerms = requestedPermissions(m).filter((p) => !perms.includes(p));
   permissions.push(...perms, ...hostPerms);
 
   for (const p of perms) {
     if (SENSITIVE_PERMISSIONS.has(p)) warnings.push(`requests sensitive permission: ${p}`);
   }
-  if (hostPerms.includes('<all_urls>') || hostPerms.some((h: string) => h === '*://*/*')) {
+  if (hostPerms.some((h: string) => h === '<all_urls>' || h === '*://*/*' || h === 'http://*/*' || h === 'https://*/*')) {
     warnings.push('requests host access to all URLs (<all_urls>)');
   }
 

@@ -7,6 +7,7 @@
 //   GITHUB_TOKEN          repo-scoped token
 // No-op (logs) when unset, so publish works without the mirror wired.
 import type { Extension, ExtensionVersion } from './db.js';
+import { versionPermissions } from './manifest.js';
 
 export interface ListingRecord {
   slug: string;
@@ -32,7 +33,7 @@ export function buildListingRecord(ext: Extension, version: ExtensionVersion): L
     homepage_url: ext.homepage_url,
     version: version.version,
     manifest_version: version.manifest_version,
-    permissions: version.permissions_json ? JSON.parse(version.permissions_json) : [],
+    permissions: versionPermissions(version),
     bundle_url: version.bundle_url,
     crx_url: version.crx_url,
     bundle_sha256: version.bundle_sha256,

@@ -67,3 +67,33 @@ describe('slugify', () => {
     expect(slugify('   ')).toBe('extension');
   });
 });
+
+describe('content scripts count as site access', async () => {
+  const { requestedPermissions, versionPermissions, validateManifest: validate } = await import('./manifest.js');
+  const withCs = {
+    manifest_version: 3,
+    name: 'Autofill',
+    version: '1.0.0',
+    permissions: ['storage'],
+    host_permissions: ['https://api.example.com/*'],
+    content_scripts: [{ matches: ['http://*/*', 'https://*/*'], js: ['a.js'] }],
+  };
+
+  it('lists content-script matches alongside permissions', () => {
+    expect(requestedPermissions(withCs)).toEqual([
+      'storage', 'https://api.example.com/*', 'http://*/*', 'https://*/*',
+    ]);
+  });
+
+  it('warns that an all-sites content script reaches every URL', () => {
+    const v = validate(withCs);
+    expect(v.permissions).toContain('https://*/*');
+    expect(v.warnings.some((w) => w.includes('all URLs'))).toBe(true);
+  });
+
+  it('fills in versions stored before content scripts were counted', () => {
+    const ver = { permissions_json: JSON.stringify(['storage']), manifest_json: JSON.stringify(withCs) };
+    expect(versionPermissions(ver)).toContain('http://*/*');
+    expect(versionPermissions({ permissions_json: null, manifest_json: 'not json' })).toEqual([]);
+  });
+});

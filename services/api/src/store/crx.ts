@@ -4,6 +4,7 @@
 //
 // Pure parsing (fetch is separate + guarded) so it's unit-testable.
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
+import { requestedPermissions } from './manifest.js';
 
 export interface IngestedListing {
   name: string;
@@ -11,7 +12,7 @@ export interface IngestedListing {
   description: string | null;
   version: string;
   manifestVersion: number;
-  /** union of permissions + host_permissions */
+  /** union of permissions, host_permissions and content-script matches */
   permissions: string[];
   /** the raw manifest.json text (what the version record stores) */
   manifestJson: string;
@@ -142,10 +143,7 @@ export function extractListingFromCrx(buf: Uint8Array): IngestedListing {
   if (manifest.manifest_version !== 3) {
     throw new Error(`the store is MV3-only (crx manifest_version = ${manifest.manifest_version})`);
   }
-  const permissions: string[] = [
-    ...(Array.isArray(manifest.permissions) ? manifest.permissions : []),
-    ...(Array.isArray(manifest.host_permissions) ? manifest.host_permissions : []),
-  ].filter((p) => typeof p === 'string');
+  const permissions = requestedPermissions(manifest);
 
   const description: string | null = typeof manifest.description === 'string' ? manifest.description : null;
   return {
