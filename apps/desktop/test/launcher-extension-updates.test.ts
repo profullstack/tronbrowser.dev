@@ -175,9 +175,13 @@ describe('bundled extensions, kept current from the store', () => {
     // A release lands while the browser is running.
     store.publish('0.10.0');
     expect(await until(() => stagedVersion(s) === '0.10.0', 15000)).toBe(true);
-    expect(readFileSync(join(s.data, 'extension-update.log'), 'utf8')).toContain(
-      'marksyncr 0.10.0 staged from the store (active once the browser is restarted)',
-    );
+    // The line is written just after the copy is moved into place, so wait for
+    // it rather than reading the log the instant the copy appears.
+    const logged = () =>
+      readFileSync(join(s.data, 'extension-update.log'), 'utf8').includes(
+        'marksyncr 0.10.0 staged from the store (active once the browser is restarted)',
+      );
+    expect(await until(logged, 5000)).toBe(true);
     // Staged beside the live copy, not over it: the open browser is untouched.
     expect(liveVersion(s)).toBeNull();
     // It is being watched, by one watcher.
