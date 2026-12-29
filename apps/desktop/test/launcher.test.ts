@@ -4,6 +4,7 @@
 // change to flag handling has to survive something before it ships.
 
 import { spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, chmodSync, existsSync, symlinkSync, unlinkSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -729,4 +730,100 @@ describe('macOS app discovery', () => {
     expect(stderr).toContain('runs Ungoogled Chromium ONLY');
     expect(status).toBe(1);
   });
+});
+
+describe('bundled extension updates from the store', () => {
+  const manifestVersion = (dir: string): string | null =>
+    existsSync(join(dir, 'manifest.json')) ? JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')).version : null;
+  const writeExt = (dir: string, version: string, extra: Record<string, string> = {}): void => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'demo', version }));
+    for (const [name, body] of Object.entries(extra)) writeFileSync(join(dir, name), body);
+  };
+  /** A home with one bundled extension, `demo` 1.0.0, where the copied launcher looks for it. */
+  const seed = (): { home: string; overlay: string } => {
+    const home = mkdtempSync(join(tmpdir(), 'tron-launcher-'));
+    homes.push(home);
+    writeExt(join(home, 'bin', 'extensions', 'demo'), '1.0.0');
+    mkdirSync(join(home, 'profile'), { recursive: true });
+    return { home, overlay: join(home, 'profile', 'extensions-updated') };
+  };
+  const loaded = (argv: string[]): string[] => (valueOf(argv, '--load-extension')[0] ?? '').split(',');
+  const NO_UPDATE = { TRONBROWSER_NO_EXT_UPDATE: '1' };
+
+  it('loads the bundled copy when the store has given nothing newer', () => {
+    const { home } = seed();
+    const { argv } = run([], { home, env: NO_UPDATE });
+    expect(loaded(argv)).toEqual([join(home, 'bin', 'extensions', 'demo')]);
+  });
+
+  it('makes a staged copy live when the launch starts the browser', () => {
+    const { home, overlay } = seed();
+    writeExt(join(overlay, 'demo.next'), '1.2.0');
+    const { argv } = run([], { home, env: NO_UPDATE });
+    expect(loaded(argv)).toEqual([join(overlay, 'demo')]);
+    expect(manifestVersion(join(overlay, 'demo'))).toBe('1.2.0');
+    expect(existsSync(join(overlay, 'demo.next'))).toBe(false);
+  });
+
+  it('leaves the copy a running browser loaded alone, and switches on the next start', () => {
+    const { home, overlay } = seed();
+    writeExt(join(overlay, 'demo'), '1.1.0', { 'popup.js': 'old' });
+    writeExt(join(overlay, 'demo.next'), '1.2.0', { 'popup.js': 'new' });
+    const lock = join(home, 'profile', 'SingletonLock');
+    symlinkSync(`${hostname()}-${process.pid}`, lock);
+    run([], { home, env: NO_UPDATE });
+    expect(manifestVersion(join(overlay, 'demo'))).toBe('1.1.0');
+    expect(readFileSync(join(overlay, 'demo', 'popup.js'), 'utf8')).toBe('old');
+    expect(manifestVersion(join(overlay, 'demo.next'))).toBe('1.2.0');
+    unlinkSync(lock);
+    const { argv } = run([], { home, env: NO_UPDATE });
+    expect(loaded(argv)).toEqual([join(overlay, 'demo')]);
+    expect(readFileSync(join(overlay, 'demo', 'popup.js'), 'utf8')).toBe('new');
+  });
+
+  const tools = ['curl', 'unzip', 'python3'].every((t) => spawnSync('sh', ['-c', `command -v ${t}`]).status === 0);
+  it.skipIf(!tools)('stages what the store sends beside the live copy, never onto it', async () => {
+    const { home, overlay } = seed();
+    writeExt(join(overlay, 'demo'), '1.5.0', { 'popup.js': 'live' });
+    const zip = join(home, 'demo.zip');
+    const made = spawnSync('python3', ['-c', [
+      'import sys, zipfile',
+      'z = zipfile.ZipFile(sys.argv[1], "w")',
+      'z.writestr("manifest.json", \'{"manifest_version":3,"name":"demo","version":"2.0.0"}\')',
+      'z.writestr("popup.js", "staged")',
+      'z.close()',
+    ].join('\n'), zip]);
+    expect(made.status).toBe(0);
+
+    const server = createServer((req, res) => {
+      if (req.url === '/api/store/extensions/demo') {
+        const { port } = server.address() as { port: number };
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ slug: 'demo', version: { version: '2.0.0', crxUrl: null, bundleUrl: `http://127.0.0.1:${port}/demo.zip` } }));
+      } else if (req.url === '/demo.zip') {
+        res.end(readFileSync(zip));
+      } else {
+        res.statusCode = 404;
+        res.end();
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as { port: number };
+      // A browser is open on this profile: this launch is a second window.
+      symlinkSync(`${hostname()}-${process.pid}`, join(home, 'profile', 'SingletonLock'));
+      run([], { home, env: { TRONBROWSER_STORE: `http://127.0.0.1:${port}` } });
+      // The check runs detached; give it a moment to fetch and unpack.
+      for (let i = 0; i < 100 && !existsSync(join(overlay, 'demo.next', 'manifest.json')); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      expect(manifestVersion(join(overlay, 'demo.next'))).toBe('2.0.0');
+      expect(readFileSync(join(overlay, 'demo.next', 'popup.js'), 'utf8')).toBe('staged');
+      expect(manifestVersion(join(overlay, 'demo'))).toBe('1.5.0');
+      expect(readFileSync(join(overlay, 'demo', 'popup.js'), 'utf8')).toBe('live');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }, 20_000);
 });

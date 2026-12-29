@@ -347,16 +347,34 @@ fi
 # The check runs in the BACKGROUND and applies on the NEXT launch. Blocking
 # startup on the network to save one launch's staleness would be a bad trade, and
 # swapping an extension's files under a running Chromium is worse.
-#
-# It also keeps running while the browser does. Checking only at launch meant a
-# release published while the browser was open was not seen until the launch
-# after, and not used until the one after that: two restarts, and nothing to
-# say so. MarkSyncr 0.10.0 sat unseen in a browser that had been open since
-# before it was published. With a check every half hour, whatever is newest is
-# already staged by the time anyone restarts, and a notice says a restart is
-# worth it.
+# The copy the store sends is staged in <name>.next and only becomes <name>
+# when a launch finds the browser closed. It used to be moved straight onto
+# <name>, which is the directory a running browser loaded the extension from
+# once an earlier update had put it there: a second launch (a new window, a
+# link opened from another app) then swapped the files under that browser, so
+# it kept the old manifest and version in memory while serving new scripts and
+# pages from disk, until it was restarted.
 EXT_OVERLAY="$DATA/extensions-updated"
+
+# Is a browser running on this profile? Chromium's SingletonLock is a symlink
+# to <host>-<pid>.
+profile_in_use() {
+  local lock pid
+  lock="$(readlink "$DATA/SingletonLock" 2>/dev/null)" || return 1
+  pid="${lock##*-}"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null
+}
 STORE_URL="${TRONBROWSER_STORE:-https://tronbrowser.dev}"
+
+# The check also keeps running while the browser does. Checking only at launch
+# meant a release published while the browser was open was not seen until the
+# launch after, and not used until the one after that: two restarts, and
+# nothing to say so. MarkSyncr 0.10.0 sat unseen in a browser that had been
+# open since before it was published. With a check every half hour, whatever
+# is newest is already staged by the time anyone restarts, and a notice says a
+# restart is worth it.
+#
 # Seconds between checks while the browser runs. Anything that is not a whole
 # number of seconds falls back to the default.
 EXT_UPDATE_INTERVAL="${TRONBROWSER_EXT_UPDATE_INTERVAL:-1800}"
@@ -398,7 +416,7 @@ _manifest_version() {
 # Only plain names and version numbers are put into the message, since on macOS
 # it is handed to osascript as a string.
 _announce_extension() {
-  _an="$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$EXT_OVERLAY/$1/manifest.json" 2>/dev/null | head -n1)"
+  _an="$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$EXT_OVERLAY/$1.next/manifest.json" 2>/dev/null | head -n1)"
   case "$_an" in
     ''|*[!A-Za-z0-9\ ._-]*) _an="$1" ;;
   esac
@@ -428,7 +446,9 @@ _refresh_extensions() {
     _name="$(basename "${_d%/}")"
     _slug="$_name"
 
-    _local="$(_manifest_version "$EXT_OVERLAY/$_name/manifest.json")"
+    # Newest copy already on this machine: staged, then active, then bundled.
+    _local="$(_manifest_version "$EXT_OVERLAY/$_name.next/manifest.json")"
+    [ -n "$_local" ] || _local="$(_manifest_version "$EXT_OVERLAY/$_name/manifest.json")"
     [ -n "$_local" ] || _local="$(_manifest_version "${_d}manifest.json")"
     [ -n "$_local" ] || continue
 
@@ -451,13 +471,12 @@ _refresh_extensions() {
       # Only accept it if what arrived really is the extension we asked for.
       _got="$(_manifest_version "$_tmpd/manifest.json")"
       if [ -n "$_got" ] && _ver_gt "$_got" "$_local"; then
-        rm -rf "$EXT_OVERLAY/$_name.new"
-        mv "$_tmpd" "$EXT_OVERLAY/$_name.new" 2>/dev/null && {
-          rm -rf "$EXT_OVERLAY/$_name.old"
-          [ -d "$EXT_OVERLAY/$_name" ] && mv "$EXT_OVERLAY/$_name" "$EXT_OVERLAY/$_name.old"
-          mv "$EXT_OVERLAY/$_name.new" "$EXT_OVERLAY/$_name" 2>/dev/null
-          rm -rf "$EXT_OVERLAY/$_name.old"
-          echo "TronBrowser: $_name $_got staged from the store (active next launch)" >&2
+        # Nothing loads from .next, so replacing it is safe whatever is running.
+        rm -rf "$EXT_OVERLAY/$_name.next.tmp"
+        mv "$_tmpd" "$EXT_OVERLAY/$_name.next.tmp" 2>/dev/null && {
+          rm -rf "$EXT_OVERLAY/$_name.next"
+          mv "$EXT_OVERLAY/$_name.next.tmp" "$EXT_OVERLAY/$_name.next" 2>/dev/null
+          echo "TronBrowser: $_name $_got staged from the store (active once the browser is restarted)" >&2
           _announce_extension "$_name" "$_got"
         }
         _tmpd=""
@@ -469,41 +488,38 @@ _refresh_extensions() {
 }
 
 # Load every bundled extension (each subdir with a manifest.json), preferring a
-# newer copy the store already gave us.
+# newer copy the store already gave us. A staged copy goes live here, and only
+# here, when this launch is the one that starts the browser.
 EXT=""
+EXT_IN_USE=0
+profile_in_use && EXT_IN_USE=1
 for d in "$EXTBASE"/*/; do
   [ -f "${d}manifest.json" ] || continue
   _n="$(basename "${d%/}")"
   _o="$EXT_OVERLAY/$_n"
+  if [ "$EXT_IN_USE" = 0 ] && [ -f "$_o.next/manifest.json" ]; then
+    rm -rf "$_o"
+    mv "$_o.next" "$_o" 2>/dev/null || true
+  fi
   _ov="$(_manifest_version "$_o/manifest.json")"
   _bv="$(_manifest_version "${d}manifest.json")"
   if [ -n "$_ov" ] && [ -n "$_bv" ] && _ver_gt "$_ov" "$_bv"; then
     EXT="${EXT:+$EXT,}$_o"
   else
     # The bundle caught up (a browser upgrade), so the overlay is dead weight.
-    [ -n "$_ov" ] && rm -rf "$_o"
+    # Left alone while a browser is open: it may be what that browser loaded.
+    [ -n "$_ov" ] && [ "$EXT_IN_USE" = 0 ] && rm -rf "$_o"
     EXT="${EXT:+$EXT,}${d%/}"
   fi
 done
 
-# Whether a browser is running on this profile. The launcher execs the browser,
-# so on Linux the browser has the launcher's own pid; on macOS `open` hands it
-# to launchd and exits. Looking for the profile on a command line covers both.
-# A profile path with regex characters in it may fail to match, in which case
-# the watch simply ends early and the next launch checks, as it always did.
-_browser_running() {
-  if command -v pgrep >/dev/null 2>&1; then
-    pgrep -f -- "--user-data-dir=$DATA" >/dev/null 2>&1
-    return $?
-  fi
-  kill -0 "$1" 2>/dev/null
-}
-
+# Detached, so a slow or unreachable store never delays the browser.
 # Check again every EXT_UPDATE_INTERVAL seconds for as long as the browser
 # runs, then stop. One watch per profile: opening a link in a running browser
 # runs this launcher again, and must not leave another one behind each time.
 # The mark is a file this touches once a minute; a fresh one means a watch is
-# alive, and a dead one's goes stale by itself.
+# alive, and a dead one's goes stale by itself. What it fetches goes to
+# <name>.next like any other, so nothing a running browser loaded is touched.
 _watch_extensions() {
   # Nothing bundled, nothing to watch.
   _any=0
@@ -530,7 +546,7 @@ _watch_extensions() {
   while :; do
     sleep "$_slice" || break
     _age=$((_age + _slice))
-    if _browser_running "$1"; then
+    if profile_in_use; then
       _seen=1
     elif [ "$_seen" = 1 ] || [ "$_age" -ge 30 ]; then
       # Gone, or never came up. (It is given half a minute to appear: this
@@ -550,14 +566,13 @@ _watch_extensions() {
   return 0
 }
 
-# Detached, so a slow or unreachable store never delays the browser.
 if [ "${TRONBROWSER_NO_EXT_UPDATE:-0}" != "1" ]; then
   # The profile directory is not made until further down. On the first launch
   # of a new profile the log could not be opened, the redirect failed, and the
   # check never ran: the one launch that is always on the copy the installer
   # shipped was the one that never looked for a newer one.
   mkdir -p "$DATA" 2>/dev/null || true
-  ( { _refresh_extensions || true; _watch_extensions "$$"; } >>"$DATA/extension-update.log" 2>&1 & ) >/dev/null 2>&1
+  ( { _refresh_extensions || true; _watch_extensions; } >>"$DATA/extension-update.log" 2>&1 & ) >/dev/null 2>&1
 fi
 # Surface the AI-sidebar version + path so it's clear which extension loads.
 if [ -f "$EXTBASE/ai-sidebar/manifest.json" ]; then
@@ -667,14 +682,7 @@ if [ "$SEARCH_WANT" = pit ] && [ "$SEARCH_EXPLICIT" = 0 ] && [ ! -f "$SEARCH_STO
 
 # Chromium rewrites Preferences from memory when it exits, so an edit made while
 # this profile is open is silently lost. Leave it, and the marks, for a launch
-# that finds the browser closed.
-profile_in_use() {
-  local lock pid
-  lock="$(readlink "$DATA/SingletonLock" 2>/dev/null)" || return 1
-  pid="${lock##*-}"
-  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$pid" 2>/dev/null
-}
+# that finds the browser closed (profile_in_use, defined above).
 
 if command -v python3 >/dev/null 2>&1 && { [ "$SEARCH_PREV" != "$SEARCH_WANT" ] || [ "$SEARCH_STOCK" = 1 ]; } && ! profile_in_use; then
   SEARCH_PREV_URL=""

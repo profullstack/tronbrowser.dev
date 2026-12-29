@@ -2,13 +2,15 @@
 // the real script against a stub browser and a local stand-in for the store,
 // and pin the part that was missing: a release published while the browser is
 // open has to be found and staged without a restart, so that one restart is
-// enough to use it.
+// enough to use it. Staged means <name>.next: nothing a running browser loaded
+// is touched (launcher.test.ts covers that rule); the next launch that finds
+// the browser closed makes it the live copy.
 
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -72,8 +74,9 @@ type Setup = { home: string; data: string; script: string; env: Record<string, s
 
 /**
  * A launcher beside a bundled MarkSyncr 0.9.0, and a stub browser that stays
- * open until `stop` exists. The stub is exec'd with the launcher's own flags,
- * so its command line carries --user-data-dir, the way the real browser's does.
+ * open until `stop` exists. Like Chromium, the stub holds the profile's
+ * SingletonLock (a symlink to <host>-<pid>) for as long as it runs, which is
+ * how the launcher tells that a browser is open.
  */
 function setup(store: Store, interval: string): Setup {
   const home = mkdtempSync(join(tmpdir(), 'tron-ext-update-'));
@@ -85,19 +88,22 @@ function setup(store: Store, interval: string): Setup {
   chmodSync(script, 0o755);
 
   const stop = join(home, 'stop');
+  const data = join(home, 'profile');
   const browser = join(dir, 'ungoogled-chromium');
   writeFileSync(
     browser,
     [
       '#!/bin/sh',
       'if [ "${1:-}" = "--version" ]; then echo "Chromium 100.0.0.0"; exit 0; fi',
+      `mkdir -p "${data}"`,
+      `ln -sfn "${hostname()}-$$" "${data}/SingletonLock"`,
       `while [ ! -e "${stop}" ]; do sleep 0.2; done`,
+      `rm -f "${data}/SingletonLock"`,
       'exit 0',
     ].join('\n'),
     { mode: 0o755 },
   );
 
-  const data = join(home, 'profile');
   return {
     home,
     data,
@@ -115,10 +121,13 @@ function setup(store: Store, interval: string): Setup {
   };
 }
 
-const overlayVersion = (s: Setup): string | null => {
-  const path = join(s.data, 'extensions-updated', 'marksyncr', 'manifest.json');
+const versionAt = (s: Setup, name: string): string | null => {
+  const path = join(s.data, 'extensions-updated', name, 'manifest.json');
   return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')).version as string) : null;
 };
+/** The copy waiting to go live, and the copy a browser loads. */
+const stagedVersion = (s: Setup): string | null => versionAt(s, 'marksyncr.next');
+const liveVersion = (s: Setup): string | null => versionAt(s, 'marksyncr');
 
 const until = async (probe: () => boolean, ms: number): Promise<boolean> => {
   const deadline = Date.now() + ms;
@@ -161,14 +170,16 @@ describe('bundled extensions, kept current from the store', () => {
     launch(s);
     // The check at launch finds nothing newer than what is bundled.
     expect(await until(() => store.hits() >= 1, 8000)).toBe(true);
-    expect(overlayVersion(s)).toBeNull();
+    expect(stagedVersion(s)).toBeNull();
 
     // A release lands while the browser is running.
     store.publish('0.10.0');
-    expect(await until(() => overlayVersion(s) === '0.10.0', 15000)).toBe(true);
+    expect(await until(() => stagedVersion(s) === '0.10.0', 15000)).toBe(true);
     expect(readFileSync(join(s.data, 'extension-update.log'), 'utf8')).toContain(
-      'marksyncr 0.10.0 staged from the store (active next launch)',
+      'marksyncr 0.10.0 staged from the store (active once the browser is restarted)',
     );
+    // Staged beside the live copy, not over it: the open browser is untouched.
+    expect(liveVersion(s)).toBeNull();
     // It is being watched, by one watcher.
     expect(existsSync(join(s.data, 'extension-update.watch'))).toBe(true);
 
@@ -190,7 +201,7 @@ describe('bundled extensions, kept current from the store', () => {
     cleanups.push(() => rmSync(s.home, { recursive: true, force: true }));
 
     launch(s);
-    expect(await until(() => overlayVersion(s) === '0.10.0', 15000)).toBe(true);
+    expect(await until(() => stagedVersion(s) === '0.10.0', 15000)).toBe(true);
     // Let the browser come up and be seen before closing it. A watch that never
     // saw a browser waits half a minute for one, which is right for a slow
     // start and would only make this test slow.
@@ -219,6 +230,9 @@ describe('bundled extensions, kept current from the store', () => {
       .filter((a) => a.startsWith('--load-extension='))
       .join(',');
     expect(loaded).toContain(join(s.data, 'extensions-updated', 'marksyncr'));
+    expect(loaded).not.toContain('marksyncr.next');
+    expect(liveVersion(s)).toBe('0.10.0');
+    expect(stagedVersion(s)).toBeNull();
   }, 60000);
 
   it('starts one watch per profile, however many times the launcher runs', async () => {
@@ -250,7 +264,7 @@ describe('bundled extensions, kept current from the store', () => {
     launch(off, { TRONBROWSER_NO_EXT_UPDATE: '1' });
     await new Promise((resolve) => setTimeout(resolve, 2500));
     expect(store.hits()).toBe(0);
-    expect(overlayVersion(off)).toBeNull();
+    expect(stagedVersion(off)).toBeNull();
 
     const bare = setup(store, '1');
     cleanups.push(() => rmSync(bare.home, { recursive: true, force: true }));
