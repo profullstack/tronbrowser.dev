@@ -367,6 +367,22 @@ profile_in_use() {
 }
 STORE_URL="${TRONBROWSER_STORE:-https://tronbrowser.dev}"
 
+# The check also keeps running while the browser does. Checking only at launch
+# meant a release published while the browser was open was not seen until the
+# launch after, and not used until the one after that: two restarts, and
+# nothing to say so. MarkSyncr 0.10.0 sat unseen in a browser that had been
+# open since before it was published. With a check every half hour, whatever
+# is newest is already staged by the time anyone restarts, and a notice says a
+# restart is worth it.
+#
+# Seconds between checks while the browser runs. Anything that is not a whole
+# number of seconds falls back to the default.
+EXT_UPDATE_INTERVAL="${TRONBROWSER_EXT_UPDATE_INTERVAL:-1800}"
+case "$EXT_UPDATE_INTERVAL" in
+  ''|*[!0-9]*) EXT_UPDATE_INTERVAL=1800 ;;
+esac
+[ "$EXT_UPDATE_INTERVAL" -ge 1 ] || EXT_UPDATE_INTERVAL=1800
+
 # "1.2.10" is newer than "1.2.9": compare numerically, field by field.
 _ver_gt() {
   [ "$1" = "$2" ] && return 1
@@ -392,6 +408,27 @@ _ver_gt() {
 _manifest_version() {
   [ -f "$1" ] || return 0
   sed -n 's/.*"version"[^"]*"\([^"]*\)".*/\1/p' "$1" | head -n1
+  return 0
+}
+
+# Say that a newer copy is waiting. Best effort and silent on failure: a
+# desktop with no notification service loses the notice, never the update.
+# Only plain names and version numbers are put into the message, since on macOS
+# it is handed to osascript as a string.
+_announce_extension() {
+  _an="$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$EXT_OVERLAY/$1.next/manifest.json" 2>/dev/null | head -n1)"
+  case "$_an" in
+    ''|*[!A-Za-z0-9\ ._-]*) _an="$1" ;;
+  esac
+  case "$2" in
+    ''|*[!0-9.]*) return 0 ;;
+  esac
+  _msg="$_an $2 is ready. Restart TronBrowser to use it."
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a TronBrowser "TronBrowser" "$_msg" >/dev/null 2>&1 || true
+  elif [ "$(uname -s 2>/dev/null)" = "Darwin" ] && command -v osascript >/dev/null 2>&1; then
+    osascript -e "display notification \"$_msg\" with title \"TronBrowser\"" >/dev/null 2>&1 || true
+  fi
   return 0
 }
 
@@ -440,6 +477,7 @@ _refresh_extensions() {
           rm -rf "$EXT_OVERLAY/$_name.next"
           mv "$EXT_OVERLAY/$_name.next.tmp" "$EXT_OVERLAY/$_name.next" 2>/dev/null
           echo "TronBrowser: $_name $_got staged from the store (active once the browser is restarted)" >&2
+          _announce_extension "$_name" "$_got"
         }
         _tmpd=""
       fi
@@ -476,8 +514,65 @@ for d in "$EXTBASE"/*/; do
 done
 
 # Detached, so a slow or unreachable store never delays the browser.
+# Check again every EXT_UPDATE_INTERVAL seconds for as long as the browser
+# runs, then stop. One watch per profile: opening a link in a running browser
+# runs this launcher again, and must not leave another one behind each time.
+# The mark is a file this touches once a minute; a fresh one means a watch is
+# alive, and a dead one's goes stale by itself. What it fetches goes to
+# <name>.next like any other, so nothing a running browser loaded is touched.
+_watch_extensions() {
+  # Nothing bundled, nothing to watch.
+  _any=0
+  for _d in "$EXTBASE"/*/; do
+    if [ -f "${_d}manifest.json" ]; then _any=1; break; fi
+  done
+  [ "$_any" = 1 ] || return 0
+
+  _hb="$DATA/extension-update.watch"
+  if [ -n "$(find "$_hb" -mmin -3 2>/dev/null)" ]; then
+    return 0
+  fi
+  : > "$_hb" 2>/dev/null || return 0
+  # This is the whole life of the background shell it runs in, so the mark
+  # goes with it however it ends.
+  trap 'rm -f "$_hb" 2>/dev/null' EXIT
+  trap 'exit 0' HUP INT TERM
+
+  _slice=60
+  if [ "$EXT_UPDATE_INTERVAL" -lt 60 ]; then _slice="$EXT_UPDATE_INTERVAL"; fi
+  _seen=0
+  _age=0
+  _waited=0
+  while :; do
+    sleep "$_slice" || break
+    _age=$((_age + _slice))
+    if profile_in_use; then
+      _seen=1
+    elif [ "$_seen" = 1 ] || [ "$_age" -ge 30 ]; then
+      # Gone, or never came up. (It is given half a minute to appear: this
+      # starts before the browser does.)
+      break
+    fi
+    : > "$_hb" 2>/dev/null || true
+    _waited=$((_waited + _slice))
+    if [ "$_waited" -ge "$EXT_UPDATE_INTERVAL" ]; then
+      _waited=0
+      # Its status is that of its last test, which is "false" after a copy
+      # was staged. Under `set -e` that would end the watch the first time it
+      # did its job.
+      _refresh_extensions || true
+    fi
+  done
+  return 0
+}
+
 if [ "${TRONBROWSER_NO_EXT_UPDATE:-0}" != "1" ]; then
-  ( _refresh_extensions >>"$DATA/extension-update.log" 2>&1 & ) >/dev/null 2>&1
+  # The profile directory is not made until further down. On the first launch
+  # of a new profile the log could not be opened, the redirect failed, and the
+  # check never ran: the one launch that is always on the copy the installer
+  # shipped was the one that never looked for a newer one.
+  mkdir -p "$DATA" 2>/dev/null || true
+  ( { _refresh_extensions || true; _watch_extensions; } >>"$DATA/extension-update.log" 2>&1 & ) >/dev/null 2>&1
 fi
 # Surface the AI-sidebar version + path so it's clear which extension loads.
 if [ -f "$EXTBASE/ai-sidebar/manifest.json" ]; then
