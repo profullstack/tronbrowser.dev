@@ -21,12 +21,17 @@ timeout_secs = 2400
 checkout = false
 run = [
   "git init -q . && git remote add origin https://github.com/profullstack/tronbrowser.dev.git && git fetch -q --depth 1 origin \"${C0MPUTE_SHA:-HEAD}\" && git checkout -q FETCH_HEAD",
+  # The launcher tests build an extension bundle with zip and read it with unzip.
+  "apt-get update -qq && apt-get install -y -qq zip unzip > /dev/null",
   "corepack enable",
   "pnpm install --frozen-lockfile",
   "pnpm lint",
   "pnpm build",
   "pnpm typecheck",
-  "pnpm test",
+  "pnpm -r --filter '!@tronbrowser/desktop' test",
+  # Longer limits than `pnpm test`: these tests start real processes, and the shared
+  # builder is slower than the 5 s / 10 s vitest defaults allow for.
+  "pnpm --filter @tronbrowser/desktop exec vitest run --testTimeout 60000 --hookTimeout 60000",
 ]
 
 # windows-pit.yml `helper` (ubuntu): the network helper's Python tests.
