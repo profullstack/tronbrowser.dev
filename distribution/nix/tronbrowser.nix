@@ -3,11 +3,11 @@
 
 stdenv.mkDerivation rec {
   pname = "tronbrowser";
-  version = "3.26.1";
+  version = "3.26.2";
 
   src = fetchurl {
     url = "https://github.com/profullstack/tronbrowser.dev/releases/download/v${version}/tronbrowser-linux-x64.tar.gz";
-    sha256 = "6b6bb8eda4d1ad911cb48fe5fdbfbc30276f4fa3f5b88e190f590e96fb1439d9";
+    sha256 = "966399043b54b8492ceebec9421ee38008a0d8ecbf3763a8d6722ca90b67cb14";
   };
 
   nativeBuildInputs = [ makeWrapper ];

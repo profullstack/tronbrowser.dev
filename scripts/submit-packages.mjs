@@ -126,19 +126,24 @@ for (const pm of targets) {
           /download\/v[^/]+\/tronbrowser-linux-x64\.tar\.gz/g,
           `download/v${version}/tronbrowser-linux-x64.tar.gz`,
         ],
+        // Each checksum is found by the url line above it. The macOS one used
+        // to be matched by what followed it ("sha256 ...", a blank line, then
+        // on_linux), which the formula never had: an `end` sits in between. So
+        // the macOS checksum was never rewritten, the formula kept a checksum
+        // from an old release, and `brew install` on a Mac failed on it.
         ...(sums.macos
           ? [
               [
-                /sha256 "[0-9a-f]{64}"\n{2} {2}on_linux/,
-                `sha256 "${sums.macos}"\n\n  on_linux`,
+                /(tronbrowser-macos\.zip"\n\s*sha256 ")[0-9a-f]{64}"/,
+                `$1${sums.macos}"`,
               ],
             ]
           : []),
         ...(sums.linux
           ? [
               [
-                /sha256 "[0-9a-f]{64}"\n {2}end\n{2} {2}def/,
-                `sha256 "${sums.linux}"\n  end\n\n  def`,
+                /(tronbrowser-linux-x64\.tar\.gz"\n\s*sha256 ")[0-9a-f]{64}"/,
+                `$1${sums.linux}"`,
               ],
             ]
           : []),

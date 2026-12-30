@@ -14,12 +14,12 @@
 # the user installing an interpreter and a browser first. PairUX ships a nullsoft
 # .exe and is in winget-pkgs today, which is the shape to copy.
 PackageIdentifier: Profullstack.TronBrowser
-PackageVersion: 3.26.1
+PackageVersion: 3.26.2
 InstallerType: zip
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/profullstack/tronbrowser.dev/releases/download/v3.26.1/tronbrowser-win-x64.zip
-    InstallerSha256: C9CC38EFC4AE1F821C4C89DBC5B82749637CB3B4084B15436BA521CE7C7D6448
+    InstallerUrl: https://github.com/profullstack/tronbrowser.dev/releases/download/v3.26.2/tronbrowser-win-x64.zip
+    InstallerSha256: 096062878361E606F4EBE461700D66EF55D9556F1C97F8809D1F8A9E0C1EE5AC
     NestedInstallerType: portable
     NestedInstallerFiles:
       - RelativeFilePath: tronbrowser\tronbrowser.cmd

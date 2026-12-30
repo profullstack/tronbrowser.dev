@@ -23,7 +23,7 @@ modules:
       - install -Dm755 tron-wrapper /app/bin/tron
     sources:
       - type: archive
-        url: https://github.com/profullstack/tronbrowser.dev/releases/download/v3.26.1/tronbrowser-linux-x64.tar.gz
-        sha256: 6b6bb8eda4d1ad911cb48fe5fdbfbc30276f4fa3f5b88e190f590e96fb1439d9
+        url: https://github.com/profullstack/tronbrowser.dev/releases/download/v3.26.2/tronbrowser-linux-x64.tar.gz
+        sha256: 966399043b54b8492ceebec9421ee38008a0d8ecbf3763a8d6722ca90b67cb14
       - type: file
         path: tron-wrapper
