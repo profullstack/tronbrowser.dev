@@ -1,8 +1,14 @@
-# CI on c0mpute: `c0mpute ci run` here, or `c0mpute ci watch profullstack/tronbrowser.dev`
-# for every new commit and pull request (docs/ci.md in profullstack/c0mpute).
+# CI on c0mpute: `c0mpute ci run --ref HEAD` here, `c0mpute ci watch profullstack/tronbrowser.dev`
+# for every new commit and pull request, or on push to c0mpute git (docs/ci.md and
+# docs/git-hosting.md in profullstack/c0mpute).
 # GitHub Actions cannot run for this org (billing lock, 2026-12), so these jobs run what
 # .github/workflows/ci.yml and windows-pit.yml ran on Linux. Each is reported on the pull
 # request as a commit status named c0mpute/<job>.
+#
+# `checkout = false`: a job fetches the commit under test from GitHub itself instead of
+# having the tree sent from the machine that starts it. The builder is on a slow link,
+# and a tree sent to it fails with "fetch the input pieces: no providers". The cost: a
+# job tests a pushed commit (C0MPUTE_SHA), never uncommitted changes.
 #
 # Not here: the api-bun job (it needs a Postgres beside the job, and [ci] has no services
 # yet), and the Windows and macOS jobs (the builders are Linux).
@@ -12,7 +18,9 @@ timeout_secs = 2400
 
 # ci.yml `build`: the same five commands.
 [ci.jobs.build]
+checkout = false
 run = [
+  "git init -q . && git remote add origin https://github.com/profullstack/tronbrowser.dev.git && git fetch -q --depth 1 origin \"${C0MPUTE_SHA:-HEAD}\" && git checkout -q FETCH_HEAD",
   "corepack enable",
   "pnpm install --frozen-lockfile",
   "pnpm lint",
@@ -23,4 +31,8 @@ run = [
 
 # windows-pit.yml `helper` (ubuntu): the network helper's Python tests.
 [ci.jobs.helper]
-run = "python3 -B -m unittest discover -s apps/desktop/test -p 'test_*.py'"
+checkout = false
+run = [
+  "git init -q . && git remote add origin https://github.com/profullstack/tronbrowser.dev.git && git fetch -q --depth 1 origin \"${C0MPUTE_SHA:-HEAD}\" && git checkout -q FETCH_HEAD",
+  "python3 -B -m unittest discover -s apps/desktop/test -p 'test_*.py'",
+]
