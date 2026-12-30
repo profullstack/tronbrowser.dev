@@ -4,17 +4,17 @@
 class Tronbrowser < Formula
   desc "Open-source, privacy-first, AI-native browser (Ungoogled Chromium fork)"
   homepage "https://tronbrowser.dev"
-  version "3.26.1"
+  version "3.26.2"
   license "MIT"
 
   on_macos do
-    url "https://github.com/profullstack/tronbrowser.dev/releases/download/v3.26.1/tronbrowser-macos.zip"
-    sha256 "4f928b90b83a34d90edf6f3b4f522c47b85090046424ce69cc535a0cb85d77d1"
+    url "https://github.com/profullstack/tronbrowser.dev/releases/download/v3.26.2/tronbrowser-macos.zip"
+    sha256 "c1322101742816ae1c0448eea549903338bf9f58757aee27a2467da033517ece"
   end
 
   on_linux do
-    url "https://github.com/profullstack/tronbrowser.dev/releases/download/v3.26.1/tronbrowser-linux-x64.tar.gz"
-    sha256 "6b6bb8eda4d1ad911cb48fe5fdbfbc30276f4fa3f5b88e190f590e96fb1439d9"
+    url "https://github.com/profullstack/tronbrowser.dev/releases/download/v3.26.2/tronbrowser-linux-x64.tar.gz"
+    sha256 "966399043b54b8492ceebec9421ee38008a0d8ecbf3763a8d6722ca90b67cb14"
   end
 
   def install
