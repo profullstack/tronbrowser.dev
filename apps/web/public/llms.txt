@@ -11,6 +11,7 @@
 
 - [tron agent](https://tronbrowser.dev/agent.md): a browser for AI agents, from the shell or over MCP. Read this to set it up
 - [Homepage](https://tronbrowser.dev/): product overview, principles, and install
+- [Pricing](https://tronbrowser.dev/pricing): the browser is free; listing an extension in the store is a one-time $1 fee
 - [Privacy](https://tronbrowser.dev/privacy): data practices behind the "no telemetry" claim
 - [Engineering PRD](https://github.com/profullstack/tronbrowser.dev/blob/main/docs/tronbrowser-prd.md): full product/engineering specification
 - [GitHub repository](https://github.com/profullstack/tronbrowser.dev): source code (MIT)
