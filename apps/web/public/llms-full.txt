@@ -46,6 +46,7 @@ uses managed keys. Nothing is tracked.
 ## Links
 
 - Homepage: https://tronbrowser.dev/
+- Pricing: https://tronbrowser.dev/pricing
 - Privacy: https://tronbrowser.dev/privacy
 - Source (MIT): https://github.com/profullstack/tronbrowser.dev
 - Engineering PRD: https://github.com/profullstack/tronbrowser.dev/blob/main/docs/tronbrowser-prd.md
